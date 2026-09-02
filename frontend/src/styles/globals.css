@@ -1,0 +1,179 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --bg-primary: #0a0e27;
+    --bg-secondary: #13182e;
+    --bg-tertiary: #1a1f3a;
+    --bg-hover: #252a47;
+
+    --accent-primary: #00d9ff;
+    --accent-secondary: #7c3aed;
+    --accent-success: #10b981;
+    --accent-warning: #f59e0b;
+    --accent-danger: #ef4444;
+    --accent-info: #3b82f6;
+
+    --text-primary: #e5e7eb;
+    --text-secondary: #9ca3af;
+    --text-tertiary: #6b7280;
+    --text-accent: #00d9ff;
+  }
+
+  * {
+    @apply border-slate-700;
+  }
+
+  body {
+    @apply bg-bg-primary text-text-primary antialiased;
+  }
+
+  html,
+  body,
+  #__next {
+    @apply h-full;
+  }
+}
+
+@layer components {
+  /* Glassmorphism card */
+  .glass-card {
+    @apply bg-bg-secondary/70 backdrop-blur-md border border-accent-primary/20 rounded-lg shadow-lg transition-all duration-300;
+  }
+
+  .glass-card:hover {
+    @apply border-accent-primary/50 shadow-glow-cyan;
+  }
+
+  /* Gradient border animation */
+  .gradient-border {
+    @apply relative p-[2px] rounded-lg overflow-hidden;
+    background: linear-gradient(45deg, #00d9ff, #7c3aed, #ef4444, #00d9ff);
+    background-size: 300% 300%;
+    animation: gradient-shift 3s ease infinite;
+  }
+
+  .gradient-border-content {
+    @apply bg-bg-secondary rounded-lg;
+  }
+
+  /* Button styles */
+  .btn-primary {
+    @apply px-4 py-2 bg-accent-primary text-bg-primary font-semibold rounded-lg hover:bg-accent-primary/90 transition-all duration-200 hover:shadow-glow-cyan;
+  }
+
+  .btn-secondary {
+    @apply px-4 py-2 bg-bg-tertiary text-text-primary font-semibold rounded-lg hover:bg-bg-hover transition-all duration-200 border border-slate-600;
+  }
+
+  .btn-danger {
+    @apply px-4 py-2 bg-accent-danger text-white font-semibold rounded-lg hover:bg-accent-danger/90 transition-all duration-200 hover:shadow-glow-danger;
+  }
+
+  /* Input styles */
+  .input-primary {
+    @apply w-full px-4 py-2 bg-bg-tertiary text-text-primary rounded-lg border border-slate-600 focus:border-accent-primary focus:ring-2 focus:ring-accent-primary/30 focus:outline-none transition-all;
+  }
+
+  /* Scrollbar styles */
+  .custom-scrollbar::-webkit-scrollbar {
+    @apply w-2 h-2;
+  }
+
+  .custom-scrollbar::-webkit-scrollbar-track {
+    @apply bg-bg-secondary rounded;
+  }
+
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    @apply bg-slate-600 rounded hover:bg-slate-500;
+  }
+
+  /* Badge styles */
+  .badge {
+    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium;
+  }
+
+  .badge-success {
+    @apply bg-accent-success/20 text-accent-success;
+  }
+
+  .badge-warning {
+    @apply bg-accent-warning/20 text-accent-warning;
+  }
+
+  .badge-danger {
+    @apply bg-accent-danger/20 text-accent-danger;
+  }
+
+  .badge-info {
+    @apply bg-accent-info/20 text-accent-info;
+  }
+
+  /* Loading spinner */
+  .spinner {
+    @apply inline-block w-6 h-6 border-2 border-accent-primary border-t-transparent rounded-full animate-spin;
+  }
+
+  /* Pulse animation for high-risk items */
+  .pulse-danger {
+    animation: pulse-danger 2s ease-in-out infinite;
+  }
+
+  @keyframes pulse-danger {
+    0%, 100% {
+      box-shadow: 0 0 10px rgba(239, 68, 68, 0.5);
+    }
+    50% {
+      box-shadow: 0 0 30px rgba(239, 68, 68, 0.8);
+    }
+  }
+
+  /* Glow text */
+  .text-glow {
+    @apply text-accent-primary;
+    text-shadow: 0 0 10px rgba(0, 217, 255, 0.5);
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+/* Custom animations */
+@keyframes gradient-shift {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+/* React Flow customization */
+.react-flow {
+  @apply bg-bg-primary;
+}
+
+.react-flow__node {
+  @apply cursor-pointer;
+}
+
+.react-flow__edge {
+  @apply cursor-pointer;
+}
+
+.react-flow__controls {
+  @apply bg-bg-secondary border border-slate-700 rounded-lg;
+}
+
+.react-flow__controls button {
+  @apply bg-bg-tertiary border-slate-600 text-text-primary hover:bg-bg-hover;
+}
+
+.react-flow__minimap {
+  @apply bg-bg-secondary border-2 border-slate-700 rounded-lg;
+}

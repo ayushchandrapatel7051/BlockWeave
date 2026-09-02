@@ -1,0 +1,67 @@
+fastapi==0.115.0
+uvicorn[standard]==0.31.0
+python-dotenv==1.0.1
+pydantic==2.9.2
+pydantic-settings==2.5.2
+
+# Database
+sqlalchemy==2.0.35
+alembic==1.13.3
+psycopg2-binary==2.9.9
+asyncpg==0.29.0
+
+# Neo4j for graph database
+neo4j==5.24.0
+py2neo==2021.2.4
+
+# Redis
+redis==5.1.1
+base58==2.1.1
+hiredis==3.0.0
+
+# Task Queue
+celery==5.4.0
+flower==2.0.1
+
+# Blockchain APIs
+requests==2.32.3
+aiohttp==3.10.8
+web3==7.3.0
+bitcoin==1.1.42
+
+# Graph Analysis
+networkx==3.4
+python-louvain==0.16
+
+# Security
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+python-multipart==0.0.12
+bcrypt==4.2.0
+
+# Utilities
+httpx==0.27.2
+tenacity==9.0.0
+python-dateutil==2.9.0
+pytz==2024.2
+
+# PDF Generation
+reportlab==4.2.5
+weasyprint==62.3
+
+# Monitoring
+prometheus-client==0.21.0
+
+# Testing
+pytest==8.3.3
+pytest-asyncio==0.24.0
+pytest-cov==5.0.0
+pytest-mock==3.14.0
+faker==30.3.0
+
+# Development
+black==24.10.0
+flake8==7.1.1
+mypy==1.11.2
+isort==5.13.2
+pre-commit==4.0.1

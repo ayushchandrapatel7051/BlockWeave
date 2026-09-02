@@ -1,0 +1,105 @@
+"""
+Base abstract class for blockchain API integrations.
+"""
+from abc import ABC, abstractmethod
+from typing import Dict, List, Optional, Any
+from dataclasses import dataclass
+from datetime import datetime
+
+
+@dataclass
+class Transaction:
+    """Standard transaction structure across all blockchains."""
+    tx_hash: str
+    from_address: str
+    to_address: str
+    value: float
+    timestamp: datetime
+    block_number: int
+    fee: float
+    confirmations: int
+    status: str  # success, failed, pending
+
+
+@dataclass
+class WalletInfo:
+    """Standard wallet information structure."""
+    address: str
+    chain: str
+    balance: float
+    tx_count: int
+    first_seen: Optional[datetime]
+    last_active: Optional[datetime]
+
+
+class BlockchainAPI(ABC):
+    """Abstract base class for blockchain API clients."""
+
+    def __init__(self, api_key: Optional[str] = None):
+        self.api_key = api_key
+        self.base_url = ""
+        self.chain_name = ""
+
+    @abstractmethod
+    async def get_wallet_info(self, address: str) -> WalletInfo:
+        """Get wallet information including balance and transaction count."""
+        pass
+
+    @abstractmethod
+    async def get_transactions(
+        self,
+        address: str,
+        limit: int = 100,
+        offset: int = 0
+    ) -> List[Transaction]:
+        """Get transaction history for a wallet address."""
+        pass
+
+    @abstractmethod
+    async def get_transaction(self, tx_hash: str) -> Transaction:
+        """Get details of a specific transaction."""
+        pass
+
+    @abstractmethod
+    def validate_address(self, address: str) -> bool:
+        """Validate if address format is correct for this blockchain."""
+        pass
+
+    @abstractmethod
+    async def get_balance(self, address: str) -> float:
+        """Get current balance of a wallet address."""
+        pass
+
+    def detect_chain(self, address: str) -> Optional[str]:
+        """Auto-detect blockchain from address format."""
+        if self.validate_address(address):
+            return self.chain_name
+        return None
+
+    async def get_related_addresses(
+        self,
+        address: str,
+        direction: str = "both",
+        limit: int = 100
+    ) -> List[str]:
+        """
+        Get addresses that have transacted with the given address.
+
+        Args:
+            address: Wallet address
+            direction: 'in' (senders), 'out' (recipients), or 'both'
+            limit: Maximum number of addresses to return
+
+        Returns:
+            List of unique addresses
+        """
+        transactions = await self.get_transactions(address, limit=limit)
+        related = set()
+
+        for tx in transactions:
+            if direction in ["both", "in"] and tx.to_address == address:
+                related.add(tx.from_address)
+            if direction in ["both", "out"] and tx.from_address == address:
+                related.add(tx.to_address)
+
+        return list(related)[:limit]
