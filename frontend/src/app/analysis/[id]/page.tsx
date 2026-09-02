@@ -1,229 +1,246 @@
 'use client';
-
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Node, Edge } from 'reactflow';
-import GraphCanvas from '@/components/graph/GraphCanvas';
-import LeftPanel from '@/components/panels/LeftPanel';
+import { ArrowLeft, Bell, CircleHelp, Download, Network, Search, Share2, TriangleAlert, RotateCw, Activity } from 'lucide-react';
+import type { GraphNode, GraphEdge, GraphLayout } from '@/components/graph/GraphCanvas';
 import RightPanel from '@/components/panels/RightPanel';
+import apiClient from '@/lib/api';
+import dynamic from 'next/dynamic';
 
-export default function AnalysisPage({ params }: { params: Promise<{ id: string }> }) {
-  const [selectedNode, setSelectedNode] = useState<Node | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [analysisId, setAnalysisId] = useState<string>('');
+const GraphCanvas = dynamic(() => import('@/components/graph/GraphCanvas'), {
+  ssr: false,
+  loading: () => <div className="empty-state">Loading network renderer...</div>,
+});
 
-  // Unwrap params Promise
-  useEffect(() => {
-    params.then((resolved) => setAnalysisId(resolved.id));
-  }, [params]);
+interface AnalysisResult {
+  status: string;
+  analysis_id?: string;
+  wallet_address: string;
+  chain: string;
+  error?: string;
+  wallet_info?: { address?: string; balance?: number; tx_count?: number; first_seen?: string; last_active?: string };
+  attribution?: {
+    vasp_name: string; vasp_type: string; confidence_score: number;
+    confidence_level: string; hops: number; path: string[];
+    deposit_address: string; total_value_traced: number;
+  } | null;
+  risk_assessment?: {
+    risk_score: number; risk_level: string;
+    risk_factors?: Array<{ type?: string; score?: number; severity?: string; description?: string }>;
+  } | null;
+}
 
-  // Mock graph data - will be replaced with API call
-  const mockNodes: Node[] = [
-    {
-      id: '1',
-      type: 'wallet',
-      position: { x: 250, y: 0 },
-      data: {
-        address: '0x742d35Cc6634C0532925a3b844Bc9e7595f',
-        type: 'suspect',
-        balance: 12.5487,
-        risk: 73,
-        label: 'Suspect Wallet',
-        tags: ['High Risk'],
-      },
-    },
-    {
-      id: '2',
-      type: 'wallet',
-      position: { x: 100, y: 150 },
-      data: {
-        address: '0x8b3f21a4c7e9d2f6b3a1e5c8d9f2a4b6',
-        type: 'intermediary',
-        balance: 5.2341,
-        risk: 45,
-      },
-    },
-    {
-      id: '3',
-      type: 'wallet',
-      position: { x: 400, y: 150 },
-      data: {
-        address: '0x9c4e32b5d8f0a3e7c4b2f6d0a3e8b7c9',
-        type: 'mixer',
-        balance: 8.7654,
-        risk: 65,
-        label: 'Mixer',
-        tags: ['Tumbler'],
-      },
-    },
-    {
-      id: '4',
-      type: 'wallet',
-      position: { x: 250, y: 300 },
-      data: {
-        address: '0xBinance934728947329847329847',
-        type: 'vasp',
-        balance: 1234.5678,
-        risk: 10,
-        label: 'Binance',
-        icon: '🏦',
-        tags: ['Exchange', 'Verified'],
-      },
-    },
-  ];
+const TRACE_STAGES = ['Validating address', 'Fetching transaction history', 'Tracing transaction paths', 'Identifying VASPs', 'Calculating confidence', 'Assessing risk'];
+const trunc = (addr: string) => (addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr);
 
-  const mockEdges: Edge[] = [
-    {
-      id: 'e1-2',
-      source: '1',
-      target: '2',
-      animated: true,
-      style: { stroke: '#00d9ff', strokeWidth: 2 },
-      label: '2.5 ETH',
-      labelStyle: { fill: '#00d9ff', fontSize: 10 },
-    },
-    {
-      id: 'e1-3',
-      source: '1',
-      target: '3',
-      animated: true,
-      style: { stroke: '#f59e0b', strokeWidth: 2 },
-      label: '1.2 ETH',
-      labelStyle: { fill: '#f59e0b', fontSize: 10 },
-    },
-    {
-      id: 'e2-4',
-      source: '2',
-      target: '4',
-      animated: true,
-      style: { stroke: '#10b981', strokeWidth: 3 },
-      label: '2.5 ETH',
-      labelStyle: { fill: '#10b981', fontSize: 10 },
-    },
-    {
-      id: 'e3-4',
-      source: '3',
-      target: '4',
-      animated: true,
-      style: { stroke: '#10b981', strokeWidth: 2 },
-      label: '1.2 ETH',
-      labelStyle: { fill: '#10b981', fontSize: 10 },
-    },
-  ];
+function buildGraph(result: AnalysisResult): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  const wallet = result.wallet_address;
+  const risk = result.risk_assessment?.risk_score ?? 0;
+  const path = result.attribution?.path?.length ? result.attribution.path : [wallet];
 
-  const handleNodeClick = (node: Node) => {
-    setSelectedNode(node);
-  };
+  const nodes: GraphNode[] = [];
+  const edges: GraphEdge[] = [];
+  const n = path.length;
+
+  path.forEach((address, i) => {
+    const id = `n${i}`;
+    const isWallet = i === 0;
+    const isVasp = i === n - 1 && n > 1 && Boolean(result.attribution);
+    const spread = n > 2 ? 440 / (n - 1) : 240;
+    nodes.push({
+      id,
+      position: { x: n > 2 ? 80 + i * spread : 180 + i * 240, y: 220 + (n > 2 ? Math.sin(i * 1.7) * 80 : 0) },
+      data: isWallet
+        ? { address, type: 'suspect', label: trunc(address), risk, balance: result.wallet_info?.balance }
+        : isVasp
+          ? { address, type: 'vasp', label: result.attribution!.vasp_name, confidence: Math.round(result.attribution!.confidence_score), risk: Math.max(0, risk - 30) }
+          : { address, type: 'intermediary', label: trunc(address), risk: Math.max(5, risk - i * 12) },
+    });
+    if (i > 0) edges.push({ id: `e${i}`, source: `n${i - 1}`, target: id, color: isVasp ? '#57c78a' : i === 1 ? '#f5a524' : '#7a8794' });
+  });
+
+  return { nodes, edges };
+}
+
+function TracingView({ wallet, chain }: { wallet: string; chain: string }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => { const id = setInterval(() => setElapsed(value => value + 1), 1000); return () => clearInterval(id); }, []);
+  const stageIndex = Math.min(Math.floor(elapsed / 7), TRACE_STAGES.length - 1);
+  const minutes = Math.floor(elapsed / 60);
 
   return (
-    <div className="h-screen flex flex-col bg-bg-primary">
-      {/* Top Bar */}
-      <div className="h-14 border-b border-slate-700 flex items-center px-4 bg-bg-secondary">
-        <Link
-          href="/"
-          className="flex items-center gap-2 text-text-secondary hover:text-accent-primary transition-colors"
-        >
-          <span>←</span>
-          <span>Back</span>
-        </Link>
-
-        <div className="flex-1 flex items-center justify-center">
-          <div className="flex items-center gap-4">
-            <span className="text-text-secondary">Case:</span>
-            <span className="font-mono text-accent-primary">#{params.id}</span>
+    <div style={{ height: '100%', display: 'grid', placeItems: 'center', padding: 20 }}>
+      <div style={{ width: 'min(520px, 90%)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 22 }}>
+          <Activity color="var(--accent)" size={22} className="animate-pulse"/>
+          <div>
+            <div className="mono" style={{ color: 'var(--accent)', letterSpacing: '.14em', fontSize: 11 }}>AXIOM / NETWORK TRACE</div>
+            <div style={{ color: 'var(--ink-2)', marginTop: 4 }}>Tracing the wallet network on {chain}</div>
           </div>
+          <span className="mono" style={{ marginLeft: 'auto', color: 'var(--ink-3)', fontSize: 11 }}>{minutes}:{String(elapsed % 60).padStart(2, '0')}</span>
         </div>
-
-        <div className="flex items-center gap-2">
-          <button className="px-3 py-1 bg-bg-tertiary rounded hover:bg-bg-hover transition-colors text-sm">
-            View: Graph ▾
-          </button>
-          <button className="px-3 py-1 bg-bg-tertiary rounded hover:bg-bg-hover transition-colors text-sm">
-            📤 Export
-          </button>
-          <button className="px-3 py-1 bg-accent-primary text-bg-primary rounded hover:bg-accent-primary/90 transition-colors text-sm font-semibold">
-            🔗 Share
-          </button>
+        <div className="mono" style={{ color: 'var(--ink-1)', fontSize: 11, marginBottom: 18, overflowWrap: 'anywhere' }}>{wallet}</div>
+        <div className="panel" style={{ border: '1px solid var(--line-strong)', borderRadius: 6, padding: 16 }}>
+          {TRACE_STAGES.map((name, i) => {
+            const status = i < stageIndex ? 'complete' : i === stageIndex ? 'active' : 'pending';
+            const color = status === 'complete' ? 'var(--good)' : status === 'active' ? 'var(--accent)' : 'var(--ink-3)';
+            return (
+              <div key={name} style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '11px 0', color }}>
+                <span style={{ width: 7, height: 7, borderRadius: '50%', background: status === 'pending' ? 'var(--ink-3)' : 'currentColor', opacity: status === 'active' ? 1 : 0.7, boxShadow: status === 'active' ? '0 0 8px var(--accent)' : undefined }} />
+                <span>{name}{status === 'active' && elapsed > TRACE_STAGES.length * 7 ? ' — still working' : ''}</span>
+                {status === 'complete' && <span style={{ marginLeft: 'auto', fontSize: 10 }}>✓</span>}
+              </div>
+            );
+          })}
+        </div>
+        <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', marginTop: 14, color: 'var(--ink-3)', fontSize: 10 }}>
+          <span>DEEP TRACES ON ACTIVE WALLETS CAN TAKE A FEW MINUTES</span>
+          <span className="status-live">● POLLING</span>
         </div>
       </div>
+    </div>
+  );
+}
 
-      {/* Main Content */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Left Panel */}
-        <LeftPanel />
+function Header({ id }: { id: string }) {
+  return (
+    <header className="ax-topbar">
+      <Link href="/" className="icon-button" aria-label="Back"><ArrowLeft size={16}/></Link>
+      <div className="brand"><Network className="brand-mark"/><span className="brand-name">AXIOM</span><span className="brand-sub mono">SAHYOG · IND-CERT</span></div>
+      <span className="mono" style={{ color: 'var(--ink-2)', fontSize: 11 }}>ANALYSIS / {trunc(id)}</span>
+      <div className="top-actions" style={{ marginLeft: 'auto' }}>
+        <button className="icon-button" aria-label="Search"><Search size={15}/></button>
+        <button className="icon-button" aria-label="Alerts"><Bell size={15}/><i className="alert-dot"/></button>
+        <button className="icon-button" aria-label="Help"><CircleHelp size={15}/></button>
+        <span className="avatar">KI</span>
+      </div>
+    </header>
+  );
+}
 
-        {/* Graph Canvas */}
-        <div className="flex-1 relative">
-          {isLoading ? (
-            <div className="absolute inset-0 flex items-center justify-center bg-bg-primary">
-              <div className="text-center">
-                <div className="spinner mb-4"></div>
-                <div className="text-text-secondary">Loading analysis...</div>
+export default function AnalysisPage({ params }: { params: Promise<{ id: string }> }) {
+  const [id, setId] = useState('loading');
+  const [selected, setSelected] = useState<GraphNode | null>(null);
+  const [layout, setLayout] = useState<GraphLayout>('force');
+  const [showLabels, setShowLabels] = useState(true);
+  const [result, setResult] = useState<AnalysisResult | null>(null);
+  const [phase, setPhase] = useState<'loading' | 'processing' | 'ready' | 'failed'>('loading');
+  const [error, setError] = useState('');
+  const [rerunning, setRerunning] = useState(false);
+  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => { params.then(p => setId(p.id)); }, [params]);
+
+  const poll = useCallback(async (analysisId: string) => {
+    try {
+      const data: AnalysisResult = await apiClient.getAnalysisResult(analysisId);
+      if (data.status === 'processing') {
+        setPhase('processing');
+        setResult(prev => prev ?? data);
+        pollRef.current = setTimeout(() => poll(analysisId), 2500);
+      } else if (data.status === 'failed') {
+        setError(data.error || 'Analysis failed');
+        setResult(data);
+        setPhase('failed');
+      } else {
+        setResult(data);
+        setPhase('ready');
+      }
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 404) { setError('Analysis not found. Run a new wallet analysis from the dashboard.'); setPhase('failed'); }
+      else { setError('Lost connection to the analysis service — retrying...'); pollRef.current = setTimeout(() => poll(analysisId), 5000); }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (id === 'loading') return;
+    poll(id);
+    return () => { if (pollRef.current) clearTimeout(pollRef.current); };
+  }, [id, poll]);
+
+  const rerun = async () => {
+    if (!result?.wallet_address || rerunning) return;
+    setRerunning(true);
+    try {
+      const submitted = await apiClient.analyzeWallet({ wallet_address: result.wallet_address });
+      if (submitted?.analysis_id) {
+        setPhase('processing'); setError(''); setResult(null);
+        pollRef.current = setTimeout(() => poll(submitted.analysis_id), 2000);
+      }
+    } catch { setError('Could not re-run the analysis — is the backend running?'); }
+    setRerunning(false);
+  };
+
+  const graph = result && phase === 'ready' ? buildGraph(result) : null;
+  const vaspName = phase === 'ready' ? result?.attribution?.vasp_name : undefined;
+  const displayWallet = result?.wallet_address ?? id;
+
+  return (
+    <div className="ax-app">
+      <Header id={id}/>
+      <aside className="rail">
+        <button className="rail-button active" aria-label="Network"><Network size={16}/></button>
+        <div className="rail-spacer"/>
+        <button className="rail-button" aria-label="Export"><Download size={16}/></button>
+      </aside>
+      <main className="workspace">
+        <section className="column center-column" style={{ gridColumn: '1 / 3' }}>
+          <div className="panel" style={{ height: '100%' }}>
+            <div className="panel-header">
+              <span className="panel-title">
+                <i className="tick">◆</i> Wallet network
+                <span className="mono" style={{ color: 'var(--ink-3)', textTransform: 'none', letterSpacing: 0 }}>
+                  {result ? trunc(displayWallet) : '—'}
+                </span>
+                {vaspName && (
+                  <span className="mono" style={{ color: 'var(--good)', textTransform: 'none', letterSpacing: 0 }}>
+                    → {vaspName} · {result!.attribution!.hops} hop{result!.attribution!.hops === 1 ? '' : 's'} · {Math.round(result!.attribution!.confidence_score)}%
+                  </span>
+                )}
+              </span>
+              <div>
+                <button className={`mini-button ${layout === 'force' ? 'active' : ''}`} onClick={() => setLayout('force')}>Force</button>
+                <button className={`mini-button ${layout === 'radial' ? 'active' : ''}`} onClick={() => setLayout('radial')}>Radial</button>
+                <button className={`mini-button ${showLabels ? 'active' : ''}`} onClick={() => setShowLabels(value => !value)}>Labels</button>
+                <button className="mini-button" aria-label="Export"><Download size={11}/></button>
               </div>
             </div>
-          ) : (
-            <GraphCanvas
-              nodes={mockNodes}
-              edges={mockEdges}
-              onNodeClick={handleNodeClick}
-            />
-          )}
-
-          {/* Floating Info Card */}
-          <div className="absolute top-4 right-4 glass-card p-4 max-w-xs">
-            <h3 className="font-bold mb-2 text-accent-primary">ANALYSIS SUMMARY</h3>
-            <div className="text-sm space-y-2">
-              <div className="flex justify-between">
-                <span className="text-text-secondary">Status:</span>
-                <span className="text-accent-success">✓ Complete</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-text-secondary">VASP Found:</span>
-                <span className="text-text-primary">Binance</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-text-secondary">Confidence:</span>
-                <span className="text-accent-primary">87.3%</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-text-secondary">Risk Level:</span>
-                <span className="text-accent-danger">High (73)</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-text-secondary">Path:</span>
-                <span className="text-text-primary">2 hops</span>
-              </div>
+            <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+              {(phase === 'loading' || phase === 'processing') && <TracingView wallet={displayWallet} chain={result?.chain ?? 'ethereum'}/>}
+              {phase === 'failed' && (
+                <div className="empty-state">
+                  <TriangleAlert size={30} color="var(--crit)"/>
+                  <div>
+                    <strong style={{ display: 'block', marginBottom: 6, maxWidth: 460 }}>{error}</strong>
+                    <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 8 }}>
+                      <button className="btn-primary" onClick={rerun} disabled={rerunning || !result?.wallet_address}><RotateCw size={12}/> Re-run analysis</button>
+                      <Link href="/" className="btn-secondary" style={{ textDecoration: 'none' }}>Back to dashboard</Link>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {phase === 'ready' && graph && (
+                graph.nodes.length > 0
+                  ? <GraphCanvas nodes={graph.nodes} edges={graph.edges} layout={layout} showLabels={showLabels} onNodeClick={setSelected}/>
+                  : <div className="empty-state"><Network size={30} color="var(--ink-3)"/><span>No graph data available for this analysis.</span></div>
+              )}
             </div>
           </div>
+        </section>
+        <section className="column right-column" style={{ gridColumn: '3 / 4' }}>
+          <RightPanel selectedNode={selected} analysis={phase === 'ready' ? result : null} phase={phase} vaspFound={Boolean(vaspName)}/>
+        </section>
+      </main>
+      <footer className="status-bar mono">
+        <span className={phase === 'failed' ? '' : 'status-live'} style={phase === 'failed' ? { color: 'var(--crit)' } : undefined}>{phase === 'failed' ? '● ERROR' : '● LIVE'}</span>
+        <span>{result?.chain?.toUpperCase() ?? 'ETH'}</span>
+        <span>TXS {result?.wallet_info?.tx_count ?? '—'}</span>
+        <div className="status-right">
+          <span>{phase === 'ready' && result?.attribution ? `TRACED ${result.attribution.total_value_traced ?? 0} ETH` : phase.toUpperCase()}</span>
+          <span><Share2 size={10}/> READY</span>
         </div>
-
-        {/* Right Panel */}
-        <RightPanel selectedNode={selectedNode} />
-      </div>
-
-      {/* Bottom Timeline Panel (Optional) */}
-      <div className="h-48 border-t border-slate-700 bg-bg-secondary p-4">
-        <h3 className="text-sm font-bold mb-2 text-text-primary">TRANSACTION TIMELINE</h3>
-        <div className="flex items-center gap-2 h-full">
-          <button className="p-2 bg-bg-tertiary rounded hover:bg-bg-hover transition-colors">
-            ◀
-          </button>
-          <div className="flex-1 relative h-20">
-            {/* Timeline visualization would go here */}
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full h-1 bg-slate-700 relative">
-                <div className="absolute top-1/2 -translate-y-1/2 left-[20%] w-3 h-3 rounded-full bg-accent-danger"></div>
-                <div className="absolute top-1/2 -translate-y-1/2 left-[40%] w-3 h-3 rounded-full bg-accent-warning"></div>
-                <div className="absolute top-1/2 -translate-y-1/2 left-[60%] w-3 h-3 rounded-full bg-accent-info"></div>
-                <div className="absolute top-1/2 -translate-y-1/2 left-[80%] w-3 h-3 rounded-full bg-accent-success"></div>
-              </div>
-            </div>
-          </div>
-          <button className="p-2 bg-bg-tertiary rounded hover:bg-bg-hover transition-colors">
-            ▶
-          </button>
-        </div>
-      </div>
+      </footer>
     </div>
   );
 }

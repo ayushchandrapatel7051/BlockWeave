@@ -1,7 +1,10 @@
 """
-Transaction tracer using Breadth-First Search (BFS) algorithm.
-Traces cryptocurrency transactions to find paths to known VASPs.
+Transaction tracer using best-first search.
+Traces cryptocurrency transactions to find paths to known VASPs,
+preferring the NEAREST (fewest hops) and highest-value paths.
 """
+import heapq
+import time as _time
 from typing import List, Optional, Set, Tuple, Dict, Any
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -45,96 +48,163 @@ class TransactionTracer:
         self,
         start_address: str,
         target_addresses: Optional[Set[str]] = None,
-        max_depth: Optional[int] = None
+        max_depth: Optional[int] = None,
+        max_addresses: int = 300,
+        max_paths: int = 10,
+        deadline_seconds: float = 300.0
     ) -> List[TransactionPath]:
         """
-        Trace transactions forward (following money out).
+        Trace transactions forward (following money out) using level-order
+        BFS: every address at depth D is expanded before any address at
+        depth D+1, so the NEAREST VASP is always found first and low-value
+        bridge paths are not starved.
+
+        Once a VASP is found at depth D, the search finishes the current
+        depth level and stops — no farther path can beat it.
 
         Args:
             start_address: Starting wallet address
             target_addresses: Set of target addresses to find (VASPs)
             max_depth: Maximum depth to traverse
+            max_addresses: Max unique addresses to expand (API-call budget)
+            max_paths: Stop after finding this many paths
+            deadline_seconds: Hard wall-clock limit for the trace
 
         Returns:
-            List of paths found to target addresses
+            List of paths found to target addresses (nearest first)
         """
         max_depth = max_depth or self.max_depth
-        logger.info(f"Starting forward trace from {start_address} (max_depth: {max_depth})")
+        deadline = _time.monotonic() + deadline_seconds
+        # Normalize targets to lowercase — Etherscan returns checksummed
+        # addresses while our DB stores lowercase, so raw comparisons fail
+        targets_lower = {a.lower() for a in target_addresses} if target_addresses else None
+        logger.info(
+            f"Starting forward trace from {start_address} "
+            f"(max_depth: {max_depth}, budget: {max_addresses} addresses, "
+            f"deadline: {deadline_seconds}s)"
+        )
 
-        paths_found = []
-        visited = set([start_address])
+        # Dedupe paths per destination VASP — keep the highest-value path.
+        best_paths: Dict[str, TransactionPath] = {}
+        best_hops = max_depth + 1  # hops of the nearest VASP found so far
+        visited = {start_address.lower()}
 
-        # BFS queue: (current_address, path, depth)
-        queue = deque([(start_address, [start_address], 0)])
+        # Priority queue: (depth, counter, address, path).
+        # Depth-first ordering keeps the search level-order (nearest VASPs
+        # surface first); counter preserves discovery order within a level.
+        # Outgoing txs are pushed highest-value first, so value still
+        # breaks ties — without starving low-value bridge paths.
+        counter = 0
+        heap: list = [(0, counter, start_address, [start_address])]
 
         transactions_fetched = 0
+        expanded = 0
 
-        while queue and len(paths_found) < 100:  # Limit paths to prevent explosion
-            current_address, path, depth = queue.popleft()
+        while heap:
+            if len(best_paths) >= max_paths:
+                break
+            if expanded >= max_addresses:
+                logger.warning(
+                    f"Trace budget reached ({expanded} addresses) — stopping early "
+                    f"with {len(best_paths)} paths found"
+                )
+                break
+            if _time.monotonic() > deadline:
+                logger.warning(
+                    f"Trace deadline reached ({deadline_seconds}s) — stopping early "
+                    f"with {len(best_paths)} paths found"
+                )
+                break
+
+            depth, _, current_address, path = heapq.heappop(heap)
+
+            # Expanding this node can only produce paths deeper than the
+            # nearest VASP already found — and the heap is depth-ordered,
+            # so nothing remaining can be nearer. Stop.
+            if depth >= best_hops:
+                break
 
             # Stop if max depth reached
             if depth >= max_depth:
                 continue
 
             try:
-                # Get outgoing transactions
+                # Get outgoing transactions — a single Etherscan call covers
+                # up to `limit` txs, so 100 is the same cost as 50
+                # For deep traces, limit to 50 to reduce processing time
                 transactions = await self.api.get_transactions(
                     current_address,
-                    limit=50  # Limit transactions per address
+                    limit=50 if depth >= 2 else 100
                 )
                 transactions_fetched += len(transactions)
+                expanded += 1
 
                 logger.debug(
                     f"Address {current_address} at depth {depth}: "
                     f"{len(transactions)} transactions"
                 )
 
-                # Process each transaction
-                for tx in transactions:
-                    # Only follow outgoing transactions
-                    if tx.from_address.lower() != current_address.lower():
-                        continue
+                # All outgoing transfers are candidates — 0-value txs can be
+                # essential bridges (internal transfers/approvals) — but sort
+                # highest-value first so value breaks ties in push order.
+                outgoing = [
+                    tx for tx in transactions
+                    if tx.from_address.lower() == current_address.lower()
+                    and tx.to_address
+                    and tx.to_address not in ("unknown", "contract_creation")
+                ]
+                outgoing.sort(key=lambda tx: tx.value, reverse=True)
 
-                    recipient = tx.to_address
-                    if not recipient or recipient == "unknown":
-                        continue
+                for tx in outgoing:
+                    recipient = tx.to_address.lower()
 
                     # Skip if already visited (prevent cycles)
                     if recipient in visited:
                         continue
+                    visited.add(recipient)
 
-                    # Create new path
-                    new_path = path + [recipient]
-
-                    # Check if we found a target
-                    if target_addresses and recipient in target_addresses:
-                        transaction_path = TransactionPath(
-                            source_address=start_address,
-                            destination_address=recipient,
-                            hops=depth + 1,
-                            path=new_path,
-                            transactions=[tx],
-                            total_value=tx.value,
-                            last_transaction_time=tx.timestamp
-                        )
-                        paths_found.append(transaction_path)
-                        logger.info(
-                            f"Found path to target: {start_address} -> {recipient} "
-                            f"({depth + 1} hops)"
-                        )
+                    # Check if we found a target VASP (case-insensitive)
+                    if targets_lower and recipient in targets_lower:
+                        new_path = path + [tx.to_address]
+                        existing = best_paths.get(recipient)
+                        if existing is None or tx.value > existing.total_value:
+                            best_paths[recipient] = TransactionPath(
+                                source_address=start_address,
+                                destination_address=recipient,
+                                hops=depth + 1,
+                                path=new_path,
+                                transactions=[tx],
+                                total_value=tx.value,
+                                last_transaction_time=tx.timestamp
+                            )
+                            best_hops = min(best_hops, depth + 1)
+                            logger.info(
+                                f"Found path to VASP: {start_address} -> {recipient} "
+                                f"({depth + 1} hops, {tx.value:.4f} value)"
+                            )
+                        # Do not traverse THROUGH the exchange
                     else:
                         # Continue traversing
-                        queue.append((recipient, new_path, depth + 1))
-                        visited.add(recipient)
+                        counter += 1
+                        heapq.heappush(
+                            heap,
+                            (depth + 1, counter, tx.to_address, path + [tx.to_address])
+                        )
 
             except Exception as e:
                 logger.error(f"Error tracing from {current_address}: {e}")
                 continue
 
+        # Nearest VASP first: sort by hops, then by traced value
+        paths_found = sorted(
+            best_paths.values(),
+            key=lambda p: (p.hops, -p.total_value)
+        )
+
         logger.info(
-            f"Forward trace complete: {len(paths_found)} paths found, "
+            f"Forward trace complete: {len(paths_found)} unique VASP paths found, "
             f"{transactions_fetched} transactions fetched, "
-            f"{len(visited)} addresses visited"
+            f"{len(visited)} addresses visited, {expanded} expanded"
         )
 
         return paths_found

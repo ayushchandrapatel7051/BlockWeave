@@ -311,11 +311,11 @@ class ConfidenceScorer:
         if len(results) == 1:
             return results[0]
 
-        # Sort by confidence score (descending)
+        # Sort by confidence score (descending), preferring fewer hops on ties
+        # so the NEAREST VASP wins
         sorted_results = sorted(
             results,
-            key=lambda x: x.confidence_score,
-            reverse=True
+            key=lambda x: (-x.confidence_score, x.path.hops if x.path else 0)
         )
 
         best = sorted_results[0]

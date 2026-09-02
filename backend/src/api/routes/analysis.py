@@ -1,13 +1,16 @@
 """
 Analysis API endpoints for wallet analysis and VASP attribution.
+POST /analyze returns immediately; the analysis runs as a background
+task and the client polls GET /analysis/{id} for progress.
 """
+import uuid
 from datetime import datetime
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from src.database.session import get_db
+from src.database.session import get_db, SessionLocal
 from src.attribution import AttributionService
 from src.risk.scoring import RiskScorer
 from src.blockchain import BlockchainFactory
@@ -26,24 +29,109 @@ class AnalysisRequest(BaseModel):
 
 
 class AnalysisResponse(BaseModel):
-    """Response model for analysis results."""
+    """Response model for analysis submission."""
     analysis_id: str
     status: str
     message: Optional[str] = None
 
 
-class AnalysisResultResponse(BaseModel):
-    """Response model for analysis result details."""
-    status: str
-    wallet_address: str
-    chain: str
-    wallet_info: dict
-    attribution: Optional[dict] = None
-    risk_assessment: Optional[dict] = None
-    confidence_factors: Optional[dict] = None
-    alternative_matches: Optional[list] = None
-    analysis_time: float
-    timestamp: str
+async def run_analysis_task(
+    analysis_id: str,
+    wallet_address: str,
+    chain: str,
+    max_depth: int
+):
+    """
+    Background task: run the full wallet analysis and persist the result.
+
+    Uses its own DB session, independent of the request that scheduled it.
+    """
+    db = SessionLocal()
+    try:
+        from src.models import Analysis
+
+        analysis = db.query(Analysis).filter(Analysis.id == uuid.UUID(analysis_id)).first()
+        if not analysis:
+            logger.error(f"Analysis record not found for background task: {analysis_id}")
+            return
+
+        attribution_service = AttributionService(db)
+        result = await attribution_service.analyze_wallet(
+            wallet_address=wallet_address,
+            chain=chain,
+            max_depth=max_depth
+        )
+
+        status = result.get("status")
+        wallet_info = result.get("wallet_info") or {}
+
+        # Risk scoring is best-effort and applies to every completed
+        # analysis — don't fail the analysis over it
+        if status in ("success", "no_attribution", "no_vasps"):
+            try:
+                risk_scorer = RiskScorer(db)
+                api = BlockchainFactory.create(chain)
+                transactions = await api.get_transactions(wallet_address, limit=100)
+                result["risk_assessment"] = risk_scorer.calculate_risk_score(
+                    wallet_address=wallet_address,
+                    chain=chain,
+                    transactions=transactions
+                )
+            except Exception as risk_err:
+                logger.warning(f"Risk scoring failed for {wallet_address}: {risk_err}")
+
+        if status == "success":
+            attribution = result.get("attribution") or {}
+            risk = result.get("risk_assessment") or {}
+
+            analysis.status = "completed"
+            analysis.vasp_name = attribution.get("vasp_name")
+            analysis.vasp_type = attribution.get("vasp_type")
+            analysis.confidence_score = attribution.get("confidence_score")
+            analysis.hops = attribution.get("hops")
+            analysis.transaction_path = attribution.get("path")
+            analysis.deposit_address = attribution.get("deposit_address")
+            analysis.wallet_balance = wallet_info.get("balance")
+            analysis.tx_count = wallet_info.get("tx_count")
+            analysis.risk_score = risk.get("risk_score")
+            analysis.risk_level = risk.get("risk_level")
+            analysis.risk_factors = risk.get("risk_factors")
+            analysis.completed_at = datetime.utcnow()
+            logger.info(f"Analysis {analysis_id} completed: {attribution.get('vasp_name')}")
+        elif status in ("no_attribution", "no_vasps"):
+            # Legitimate "nothing found" — not an error
+            risk = result.get("risk_assessment") or {}
+            analysis.status = "completed"
+            analysis.wallet_balance = wallet_info.get("balance")
+            analysis.tx_count = wallet_info.get("tx_count")
+            analysis.risk_score = risk.get("risk_score")
+            analysis.risk_level = risk.get("risk_level")
+            analysis.risk_factors = risk.get("risk_factors")
+            analysis.error_message = result.get("message")
+            analysis.completed_at = datetime.utcnow()
+            logger.info(f"Analysis {analysis_id} completed with no attribution")
+        else:
+            analysis.status = "failed"
+            analysis.error_message = result.get("error") or result.get("message") or "Analysis failed"
+            logger.error(f"Analysis {analysis_id} failed: {analysis.error_message}")
+
+        db.commit()
+
+    except Exception as e:
+        logger.error(f"Background analysis task crashed: {e}", exc_info=True)
+        db.rollback()
+        try:
+            from src.models import Analysis
+            failed = db.query(Analysis).filter(Analysis.id == uuid.UUID(analysis_id)).first()
+            if failed:
+                failed.status = "failed"
+                failed.error_message = str(e)
+                failed.completed_at = datetime.utcnow()
+                db.commit()
+        except Exception as cleanup_err:
+            logger.error(f"Failed to mark analysis {analysis_id} as failed: {cleanup_err}")
+    finally:
+        db.close()
 
 
 @router.post("/analyze", response_model=AnalysisResponse)
@@ -55,13 +143,9 @@ async def analyze_wallet(
     """
     Submit a wallet address for analysis.
 
-    This endpoint initiates a comprehensive analysis including:
-    - Wallet information retrieval
-    - Transaction tracing
-    - VASP attribution
-    - Risk scoring
-
-    Returns an analysis ID that can be used to retrieve results.
+    Validates the address, creates a processing record, and schedules the
+    heavy trace as a background task. Returns immediately with an
+    analysis_id the client can poll via GET /analysis/{analysis_id}.
     """
     try:
         logger.info(f"Analysis request received: {request.wallet_address}")
@@ -75,7 +159,6 @@ async def analyze_wallet(
                     detail=f"Invalid address format for {request.chain}"
                 )
         else:
-            # Try to detect chain
             chain = BlockchainFactory.detect_chain(request.wallet_address)
             if not chain:
                 raise HTTPException(
@@ -86,7 +169,6 @@ async def analyze_wallet(
 
         # Create analysis record
         from src.models import Analysis
-        import uuid
         analysis = Analysis(
             id=uuid.uuid4(),
             wallet_address=request.wallet_address,
@@ -97,67 +179,33 @@ async def analyze_wallet(
         )
         db.add(analysis)
         db.commit()
-        db.refresh(analysis)
 
-        # Run analysis synchronously (for MVP; move to Celery later)
-        attribution_service = AttributionService(db)
-        result = await attribution_service.analyze_wallet(
-            wallet_address=request.wallet_address,
-            chain=request.chain,
-            max_depth=request.max_depth
+        # Run the heavy work in the background after the response is sent
+        background_tasks.add_task(
+            run_analysis_task,
+            str(analysis.id),
+            request.wallet_address,
+            request.chain,
+            request.max_depth or 5
         )
-
-        # Add risk assessment
-        if result.get("status") == "success":
-            risk_scorer = RiskScorer(db)
-            chain = result["chain"]
-            api = BlockchainFactory.create(chain)
-            transactions = await api.get_transactions(request.wallet_address, limit=100)
-
-            risk_assessment = risk_scorer.calculate_risk_score(
-                wallet_address=request.wallet_address,
-                chain=chain,
-                transactions=transactions
-            )
-            result["risk_assessment"] = risk_assessment
-
-        # Update analysis record with results
-        analysis.status = "completed" if result.get("status") == "success" else "failed"
-        if result.get("status") == "success":
-            analysis.vasp_name = result.get("attribution", {}).get("vasp_name")
-            analysis.vasp_type = result.get("attribution", {}).get("vasp_type")
-            analysis.confidence_score = result.get("attribution", {}).get("confidence_score")
-            analysis.hops = result.get("attribution", {}).get("hops")
-            analysis.transaction_path = result.get("attribution", {}).get("path")
-            analysis.deposit_address = result.get("attribution", {}).get("deposit_address")
-            analysis.wallet_balance = result.get("wallet_info", {}).get("balance")
-            analysis.tx_count = result.get("wallet_info", {}).get("tx_count")
-            analysis.risk_score = result.get("risk_assessment", {}).get("risk_score")
-            analysis.risk_level = result.get("risk_assessment", {}).get("risk_level")
-            analysis.risk_factors = result.get("risk_assessment", {}).get("risk_factors")
-            analysis.completed_at = datetime.utcnow()
-        else:
-            analysis.error_message = result.get("error") or result.get("message")
-
-        db.commit()
 
         return {
             "analysis_id": str(analysis.id),
-            "status": "completed",
-            "message": "Analysis completed successfully"
+            "status": "processing",
+            "message": "Analysis started — poll GET /api/v1/analysis/{analysis_id} for results"
         }
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error in wallet analysis: {e}", exc_info=True)
+        logger.error(f"Error scheduling wallet analysis: {e}", exc_info=True)
         raise HTTPException(
             status_code=500,
-            detail=f"Analysis failed: {str(e)}"
+            detail=f"Failed to start analysis: {str(e)}"
         )
 
 
-@router.get("/analysis/{analysis_id}", response_model=AnalysisResultResponse)
+@router.get("/analysis/{analysis_id}")
 async def get_analysis_result(
     analysis_id: str,
     db: Session = Depends(get_db)
@@ -165,29 +213,39 @@ async def get_analysis_result(
     """
     Retrieve analysis results by ID.
 
-    Returns complete analysis results including:
-    - Wallet information
-    - VASP attribution
-    - Risk assessment
-    - Confidence factors
+    Returns:
+    - {"status": "processing"} while the background task is running
+    - {"status": "failed", "error": ...} if the analysis failed
+    - Full result payload when completed
     """
     try:
         from src.models import Analysis
-        import uuid
 
-        analysis = db.query(Analysis).filter(Analysis.id == uuid.UUID(analysis_id)).first()
+        try:
+            analysis_uuid = uuid.UUID(analysis_id)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid analysis ID format")
+
+        analysis = db.query(Analysis).filter(Analysis.id == analysis_uuid).first()
 
         if not analysis:
             raise HTTPException(status_code=404, detail="Analysis not found")
 
         if analysis.status == "processing":
-            raise HTTPException(status_code=202, detail="Analysis still in progress")
+            return {"status": "processing", "analysis_id": analysis_id}
 
         if analysis.status == "failed":
-            raise HTTPException(status_code=500, detail=f"Analysis failed: {analysis.error_message}")
+            return {
+                "status": "failed",
+                "analysis_id": analysis_id,
+                "wallet_address": analysis.wallet_address,
+                "chain": analysis.chain,
+                "error": analysis.error_message or "Analysis failed"
+            }
 
         return {
             "status": analysis.status,
+            "analysis_id": analysis_id,
             "wallet_address": analysis.wallet_address,
             "chain": analysis.chain,
             "wallet_info": {
@@ -204,7 +262,7 @@ async def get_analysis_result(
                 "confidence_score": float(analysis.confidence_score) if analysis.confidence_score else 0.0,
                 "confidence_level": "high" if (analysis.confidence_score or 0) >= 75 else "medium",
                 "hops": analysis.hops or 0,
-                "path": analysis.transaction_path or [],
+                "path": analysis.transaction_path or [analysis.wallet_address],
                 "deposit_address": analysis.deposit_address,
                 "total_value_traced": 0.0,  # TODO: calculate from path
             } if analysis.vasp_name else None,
@@ -215,7 +273,7 @@ async def get_analysis_result(
                 "factor_count": len(analysis.risk_factors) if analysis.risk_factors else 0,
                 "description": f"{analysis.risk_level or 'Unknown'} risk level",
             } if analysis.risk_score is not None else None,
-            "confidence_factors": {},  # TODO: extract from analysis
+            "confidence_factors": {},
             "alternative_matches": [],
             "analysis_time": (analysis.completed_at - analysis.created_at).total_seconds() if analysis.completed_at else 0.0,
             "timestamp": analysis.created_at.isoformat(),

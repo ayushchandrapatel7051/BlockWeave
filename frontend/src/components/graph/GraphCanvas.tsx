@@ -1,109 +1,480 @@
 'use client';
 
-import { useCallback } from 'react';
-import ReactFlow, {
-  Node,
-  Edge,
-  Background,
-  Controls,
-  MiniMap,
-  useNodesState,
-  useEdgesState,
-  ConnectionMode,
-  Panel,
-} from 'reactflow';
-import 'reactflow/dist/style.css';
-import WalletNode from './WalletNode';
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
-const nodeTypes = {
-  wallet: WalletNode,
-};
+export interface GraphNodeData {
+  address?: string;
+  type?: 'suspect' | 'vasp' | 'mixer' | 'intermediary' | 'unknown';
+  balance?: number;
+  risk?: number;
+  confidence?: number;
+  label?: string;
+}
+export interface GraphNode { id: string; position: { x: number; y: number }; data: GraphNodeData; }
+export interface GraphEdge { id: string; source: string; target: string; color?: string; }
+export type GraphLayout = 'force' | 'radial';
 
-interface GraphCanvasProps {
-  nodes: Node[];
-  edges: Edge[];
-  onNodeClick?: (node: Node) => void;
+interface Props {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  layout?: GraphLayout;
+  showLabels?: boolean;
+  onNodeClick?: (node: GraphNode) => void;
 }
 
-export default function GraphCanvas({ nodes: initialNodes, edges: initialEdges, onNodeClick }: GraphCanvasProps) {
-  const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
+const COLORS: Record<string, string> = {
+  suspect: '#f5a524', target: '#f5a524', vasp: '#6ba3ff',
+  mixer: '#ef4c4c', intermediary: '#7a8794', unknown: '#4e5966',
+};
+const NODE_WIDTH: Record<string, number> = {
+  suspect: 1.32, target: 1.32, vasp: 1.32, mixer: 1.12, intermediary: 1.02, unknown: 1.02,
+};
 
-  const handleNodeClick = useCallback(
-    (event: React.MouseEvent, node: Node) => {
-      if (onNodeClick) {
-        onNodeClick(node);
+function typeOf(node: GraphNode) { return node.data?.type || 'unknown'; }
+
+function labelOf(node: GraphNode) {
+  if (node.data?.label) return node.data.label;
+  const addr = node.data?.address;
+  if (addr && addr.length > 12) return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
+  return addr || node.id;
+}
+
+function trunc(label: string) { return label.length > 16 ? `${label.slice(0, 15)}…` : label; }
+
+function hexA(hex: string, alpha: number) {
+  const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function makeTexture(draw: (ctx: CanvasRenderingContext2D) => void, w = 256, h = 256) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  draw(ctx);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function drawShape(ctx: CanvasRenderingContext2D, type: string, active: boolean) {
+  const cx = 128, cy = 128;
+  const color = COLORS[type] ?? COLORS.unknown;
+  const glowAlpha = active ? 0.5 : type === 'suspect' || type === 'mixer' ? 0.22 : 0.1;
+  const glowRadius = type === 'suspect' ? 118 : 88;
+  const glow = ctx.createRadialGradient(cx, cy, 8, cx, cy, glowRadius);
+  glow.addColorStop(0, hexA(color, glowAlpha));
+  glow.addColorStop(1, hexA(color, 0));
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.lineWidth = active ? 8 : 5;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = '#0a0d10';
+
+  if (type === 'suspect' || type === 'target') {
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(cx, cy, 46, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#0a0d10';
+    ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
+  } else if (type === 'vasp') {
+    roundRectPath(ctx, cx - 34, cy - 34, 68, 68, 14);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.fill();
+  } else if (type === 'mixer') {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 38); ctx.lineTo(cx + 38, cy); ctx.lineTo(cx, cy + 38); ctx.lineTo(cx - 38, cy);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.fill();
+  } else {
+    ctx.beginPath(); ctx.arc(cx, cy, 27, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+let shapeCache: Record<string, [THREE.Texture, THREE.Texture]> | null = null;
+function shapeTextures() {
+  if (!shapeCache) {
+    shapeCache = {};
+    for (const type of Object.keys(COLORS)) {
+      shapeCache[type] = [
+        makeTexture(ctx => drawShape(ctx, type, false)),
+        makeTexture(ctx => drawShape(ctx, type, true)),
+      ];
+    }
+  }
+  return shapeCache;
+}
+
+let ringCache: Record<string, THREE.Texture> = {};
+function ringTexture(type: string) {
+  if (!ringCache[type]) {
+    ringCache[type] = makeTexture(ctx => {
+      const color = COLORS[type] ?? COLORS.unknown;
+      ctx.strokeStyle = hexA(color, 0.9);
+      ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.arc(128, 128, 64, 0, Math.PI * 2); ctx.stroke();
+    });
+  }
+  return ringCache[type];
+}
+
+function labelTexture(node: GraphNode) {
+  const type = typeOf(node);
+  const sub = type === 'vasp' && node.data?.confidence !== undefined ? `conf ${node.data.confidence}%` : undefined;
+  const h = sub ? 200 : 120;
+  return makeTexture(ctx => {
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 10;
+    ctx.font = '600 44px ui-monospace, "JetBrains Mono", Menlo, monospace';
+    ctx.fillStyle = '#dbe4ee';
+    ctx.fillText(trunc(labelOf(node)), 320, sub ? 58 : 60, 600);
+    if (sub) {
+      ctx.font = '500 36px ui-monospace, "JetBrains Mono", Menlo, monospace';
+      ctx.fillStyle = '#66788c';
+      ctx.fillText(sub, 320, 142, 600);
+    }
+  }, 640, h);
+}
+
+function forcePosition(node: GraphNode) {
+  return new THREE.Vector3((node.position.x - 300) / 55, -(node.position.y - 220) / 55, 0);
+}
+
+function radialPositions(nodes: GraphNode[], edges: GraphEdge[]) {
+  const adjacency = new Map<string, Set<string>>();
+  for (const edge of edges) {
+    if (!adjacency.has(edge.source)) adjacency.set(edge.source, new Set());
+    if (!adjacency.has(edge.target)) adjacency.set(edge.target, new Set());
+    adjacency.get(edge.source)!.add(edge.target);
+    adjacency.get(edge.target)!.add(edge.source);
+  }
+  const root = nodes.find(n => n.data?.type === 'suspect') ?? nodes[0];
+  const depth = new Map<string, number>([[root.id, 0]]);
+  const queue = [root.id];
+  while (queue.length) {
+    const current = queue.shift()!;
+    for (const neighbor of adjacency.get(current) ?? []) {
+      if (!depth.has(neighbor)) { depth.set(neighbor, depth.get(current)! + 1); queue.push(neighbor); }
+    }
+  }
+  const counters = new Map<number, number>();
+  const positions = new Map<string, THREE.Vector3>();
+  for (const node of nodes) {
+    if (node.id === root.id) { positions.set(node.id, new THREE.Vector3(0, 0, 0)); continue; }
+    const d = depth.get(node.id) ?? 3;
+    const i = counters.get(d) ?? 0; counters.set(d, i + 1);
+    const radius = 1.05 + d * 1.15;
+    const angle = i * 2.399963 + d * 1.1;
+    positions.set(node.id, new THREE.Vector3(Math.cos(angle) * radius, Math.sin(angle) * radius, (i % 3) * 0.22 - 0.22));
+  }
+  return positions;
+}
+
+interface NodeEntry { node: GraphNode; type: string; width: number; base: THREE.Vector3; seed: number; shape: THREE.Sprite; label: THREE.Sprite; labelOffsetY: number; pulse?: THREE.Sprite; active: boolean; }
+interface EdgeEntry { material: THREE.LineBasicMaterial; source: string; target: string; baseColor: THREE.Color; }
+
+export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels = true, onNodeClick }: Props) {
+  const mountRef = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState<{ node: GraphNode; x: number; y: number } | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
+  const stateRef = useRef({ hovered: null as string | null, selected: null as string | null });
+  const labelsRef = useRef(showLabels);
+  const clickRef = useRef(onNodeClick);
+  labelsRef.current = showLabels;
+  clickRef.current = onNodeClick;
+
+  useEffect(() => {
+    const mount = mountRef.current;
+    if (!mount) return;
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0x0a0d10, 15, 34);
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+    camera.position.set(0, 0, 11);
+    cameraRef.current = camera;
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setClearColor(0x0a0d10, 1);
+    renderer.domElement.style.display = 'block';
+    mount.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.minDistance = 3;
+    controls.maxDistance = 25;
+    controlsRef.current = controls;
+
+    const grid = new THREE.GridHelper(18, 18, 0x1c232a, 0x11161b);
+    grid.rotation.x = Math.PI / 2;
+    grid.position.z = -0.9;
+    scene.add(grid);
+
+    const disposables: Array<{ dispose: () => void }> = [];
+    const track = <T extends { dispose: () => void }>(resource: T): T => { disposables.push(resource); return resource; };
+
+    const shapes = shapeTextures();
+    const positions = layout === 'radial' ? radialPositions(nodes, edges) : null;
+    const nodeById = new Map(nodes.map(n => [n.id, n]));
+
+    const neighbors = new Map<string, Set<string>>();
+    for (const edge of edges) {
+      if (!neighbors.has(edge.source)) neighbors.set(edge.source, new Set());
+      if (!neighbors.has(edge.target)) neighbors.set(edge.target, new Set());
+      neighbors.get(edge.source)!.add(edge.target);
+      neighbors.get(edge.target)!.add(edge.source);
+    }
+
+    const nodeEntries: NodeEntry[] = [];
+    const shapeSprites: THREE.Sprite[] = [];
+
+    for (const node of nodes) {
+      const type = typeOf(node);
+      const width = NODE_WIDTH[type] ?? 1.02;
+      const base = positions?.get(node.id) ?? forcePosition(node);
+      base.z += ((node.id.length % 7) / 7) * 0.5 - 0.25;
+      const seed = node.id.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
+
+      const shapeMaterial = track(new THREE.SpriteMaterial({ map: shapes[type][0], transparent: true, depthTest: false, depthWrite: false }));
+      const shape = new THREE.Sprite(shapeMaterial);
+      shape.position.copy(base);
+      shape.scale.set(width, width, 1);
+      shape.renderOrder = 2;
+      shape.userData = { id: node.id };
+      scene.add(shape);
+      shapeSprites.push(shape);
+
+      const labelTex = track(labelTexture(node));
+      const labelMaterial = track(new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false, depthWrite: false }));
+      const label = new THREE.Sprite(labelMaterial);
+      const labelH = 1.7 * (labelTex.image!.height / 640);
+      const labelOffsetY = -(width * 0.6 + labelH / 2);
+      label.position.set(base.x, base.y + labelOffsetY, base.z);
+      label.scale.set(1.7, labelH, 1);
+      label.renderOrder = 3;
+      scene.add(label);
+
+      let pulse: THREE.Sprite | undefined;
+      if (type === 'suspect' || type === 'mixer') {
+        const pulseMaterial = track(new THREE.SpriteMaterial({ map: ringTexture(type), transparent: true, depthTest: false, depthWrite: false }));
+        pulse = new THREE.Sprite(pulseMaterial);
+        pulse.position.copy(base);
+        pulse.scale.set(width, width, 1);
+        pulse.renderOrder = 1;
+        scene.add(pulse);
       }
-    },
-    [onNodeClick]
-  );
+
+      nodeEntries.push({ node, type, width, base, seed, shape, label, labelOffsetY, pulse, active: false });
+    }
+
+    const edgeEntries: EdgeEntry[] = [];
+    for (const edge of edges) {
+      const s = nodeById.get(edge.source);
+      const t = nodeById.get(edge.target);
+      if (!s || !t) continue;
+      const a = positions?.get(edge.source) ?? forcePosition(s);
+      const b = positions?.get(edge.target) ?? forcePosition(t);
+      const mid = a.clone().add(b).multiplyScalar(0.5);
+      const dir = b.clone().sub(a);
+      const normal = new THREE.Vector3(-dir.y, dir.x, 0).normalize().multiplyScalar(0.4);
+      const control = mid.add(normal);
+      const curve = new THREE.QuadraticBezierCurve3(a, control, b);
+      const geometry = track(new THREE.BufferGeometry().setFromPoints(curve.getPoints(40)));
+      const baseColor = new THREE.Color(edge.color || '#4e5966');
+      const material = track(new THREE.LineBasicMaterial({ color: baseColor, transparent: true, opacity: 0.5 }));
+      const line = new THREE.Line(geometry, material);
+      scene.add(line);
+      edgeEntries.push({ material, source: edge.source, target: edge.target, baseColor });
+    }
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+
+    const pick = (): NodeEntry | null => {
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(shapeSprites, false);
+      const id = hits[0]?.object.userData?.id as string | undefined;
+      return id ? nodeEntries.find(entry => entry.node.id === id) ?? null : null;
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      const px = event.clientX - rect.left;
+      const py = event.clientY - rect.top;
+      pointer.x = (px / rect.width) * 2 - 1;
+      pointer.y = -(py / rect.height) * 2 + 1;
+      const hit = pick();
+      const newHovered = hit?.node.id ?? null;
+      if (newHovered !== stateRef.current.hovered) {
+        stateRef.current.hovered = newHovered;
+        renderer.domElement.style.cursor = newHovered ? 'pointer' : 'grab';
+      }
+      if (hit) {
+        setHover({ node: hit.node, x: Math.max(0, Math.min(px, rect.width - 215)), y: Math.max(0, Math.min(py, rect.height - 175)) });
+      } else {
+        setHover(null);
+      }
+    };
+
+    const onPointerLeave = () => {
+      stateRef.current.hovered = null;
+      setHover(null);
+    };
+
+    const onClick = () => {
+      const hit = pick();
+      stateRef.current.selected = hit?.node.id ?? null;
+      if (hit) clickRef.current?.(hit.node);
+    };
+
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('pointerleave', onPointerLeave);
+    renderer.domElement.addEventListener('click', onClick);
+    renderer.domElement.style.cursor = 'grab';
+
+    const resize = () => {
+      const width = mount.clientWidth || 1;
+      const height = mount.clientHeight || 1;
+      renderer.setSize(width, height, false);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(mount);
+
+    let frame = 0;
+    const clock = new THREE.Clock();
+    const animate = () => {
+      frame = requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+      const hoveredId = stateRef.current.hovered;
+      const selectedId = stateRef.current.selected;
+
+      for (const entry of nodeEntries) {
+        if (entry.type !== 'suspect') {
+          entry.shape.position.x = entry.base.x + Math.sin(t * 0.45 + entry.seed) * 0.035;
+          entry.shape.position.y = entry.base.y + Math.cos(t * 0.35 + entry.seed * 1.3) * 0.035;
+        }
+        entry.label.position.set(entry.shape.position.x, entry.shape.position.y + entry.labelOffsetY, entry.shape.position.z);
+
+        const active = hoveredId === entry.node.id || selectedId === entry.node.id;
+        if (active !== entry.active) {
+          entry.active = active;
+          entry.shape.material.map = shapes[entry.type][active ? 1 : 0];
+        }
+        const s = entry.width * (active ? 1.12 : 1);
+        entry.shape.scale.set(s, s, 1);
+
+        let opacity = 1;
+        if (hoveredId) {
+          const near = hoveredId === entry.node.id || neighbors.get(hoveredId)?.has(entry.node.id);
+          opacity = near ? 1 : 0.22;
+        }
+        entry.shape.material.opacity = opacity;
+        entry.label.material.opacity = opacity;
+        entry.label.visible = labelsRef.current;
+
+        if (entry.pulse) {
+          entry.pulse.position.copy(entry.shape.position);
+          const phase = (t * 0.45 + (entry.seed % 10) * 0.13) % 1;
+          const ps = entry.width * (1.05 + phase * 1.2);
+          entry.pulse.scale.set(ps, ps, 1);
+          entry.pulse.material.opacity = 0.5 * (1 - phase);
+        }
+      }
+
+      edgeEntries.forEach((edge, index) => {
+        const hot = hoveredId === edge.source || hoveredId === edge.target;
+        edge.material.color.set(hot ? '#f5a524' : edge.baseColor);
+        edge.material.opacity = hot ? 0.68 + Math.sin(t * 4 + index) * 0.18 : hoveredId ? 0.1 : 0.5;
+      });
+
+      controls.update();
+      renderer.render(scene, camera);
+    };
+    animate();
+
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
+      renderer.domElement.removeEventListener('click', onClick);
+      controls.dispose();
+      grid.dispose();
+      disposables.forEach(resource => resource.dispose());
+      renderer.dispose();
+      cameraRef.current = null;
+      controlsRef.current = null;
+      if (renderer.domElement.parentElement === mount) mount.removeChild(renderer.domElement);
+    };
+  }, [nodes, edges, layout]);
+
+  const zoom = (factor: number) => {
+    const cam = cameraRef.current, controls = controlsRef.current;
+    if (!cam || !controls) return;
+    cam.position.sub(controls.target).multiplyScalar(factor).add(controls.target);
+    controls.update();
+  };
+  const resetView = () => {
+    const cam = cameraRef.current, controls = controlsRef.current;
+    if (!cam || !controls) return;
+    cam.position.set(0, 0, 11);
+    controls.target.set(0, 0, 0);
+    controls.update();
+  };
+
+  const hovered = hover?.node;
+  const type = hovered ? typeOf(hovered) : 'unknown';
+  const color = COLORS[type] ?? COLORS.unknown;
 
   return (
-    <div className="w-full h-full bg-bg-primary">
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onNodeClick={handleNodeClick}
-        nodeTypes={nodeTypes}
-        connectionMode={ConnectionMode.Loose}
-        fitView
-        attributionPosition="bottom-left"
-        className="bg-bg-primary"
-        minZoom={0.1}
-        maxZoom={4}
-      >
-        {/* Animated grid background */}
-        <Background
-          color="#1e293b"
-          gap={20}
-          size={1}
-          variant="dots"
-          className="opacity-50"
-        />
+    <div style={{ position: 'relative', width: '100%', height: '100%', minHeight: 400 }}>
+      <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
 
-        {/* Zoom/Pan controls */}
-        <Controls
-          className="bg-bg-secondary border border-slate-700 rounded-lg"
-          showInteractive={false}
-        />
+      <div style={{ position: 'absolute', left: 12, top: 12, display: 'flex', gap: 4, padding: 4, background: 'rgba(15,19,23,.9)', border: '1px solid var(--line)', borderRadius: 5 }}>
+        <button className="mini-button" aria-label="Zoom in" onClick={() => zoom(0.78)}>+</button>
+        <button className="mini-button" aria-label="Zoom out" onClick={() => zoom(1.28)}>−</button>
+        <button className="mini-button" aria-label="Reset view" onClick={resetView}>⌖</button>
+      </div>
 
-        {/* Mini-map navigation */}
-        <MiniMap
-          className="bg-bg-secondary border-2 border-slate-700 rounded-lg"
-          nodeColor={(node) => {
-            const risk = node.data?.risk || 0;
-            if (risk >= 80) return '#ef4444';
-            if (node.data?.type === 'vasp') return '#10b981';
-            if (node.data?.type === 'suspect') return '#f59e0b';
-            return '#3b82f6';
-          }}
-          maskColor="rgba(10, 14, 39, 0.7)"
-        />
+      <div style={{ position: 'absolute', left: 12, bottom: 12, display: 'flex', gap: 12, alignItems: 'center', padding: '7px 10px', background: 'rgba(15,19,23,.9)', border: '1px solid var(--line)', borderRadius: 5, fontSize: 10, color: 'var(--ink-2)' }}>
+        <span><i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: '#f5a524', marginRight: 5, verticalAlign: 'middle' }} />Target</span>
+        <span><i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: '#0a0d10', border: '1.5px solid #7a8794', marginRight: 5, verticalAlign: 'middle' }} />Wallet</span>
+        <span><i style={{ display: 'inline-block', width: 8, height: 8, background: '#0a0d10', border: '1.5px solid #ef4c4c', transform: 'rotate(45deg)', marginRight: 5, verticalAlign: 'middle' }} />Mixer</span>
+        <span><i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 2, background: '#0a0d10', border: '1.5px solid #6ba3ff', marginRight: 5, verticalAlign: 'middle' }} />VASP</span>
+      </div>
 
-        {/* Custom overlay panel */}
-        <Panel position="top-left" className="bg-bg-secondary/90 backdrop-blur-md rounded-lg p-3 border border-slate-700">
-          <div className="text-sm text-text-secondary">
-            <div className="flex items-center gap-2 mb-2">
-              <div className="w-3 h-3 rounded-full bg-accent-danger"></div>
-              <span>Suspect Wallet</span>
-            </div>
-            <div className="flex items-center gap-2 mb-2">
-              <div className="w-3 h-3 rounded-full bg-accent-success"></div>
-              <span>VASP / Exchange</span>
-            </div>
-            <div className="flex items-center gap-2 mb-2">
-              <div className="w-3 h-3 rounded-full bg-accent-warning"></div>
-              <span>Mixer / Tumbler</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded-full bg-node-default"></div>
-              <span>Intermediary</span>
-            </div>
+      {hovered && hover && (
+        <div style={{ position: 'absolute', left: hover.x + 14, top: hover.y + 14, width: 200, padding: 10, color: '#e6ebf1', background: 'rgba(15,19,23,.97)', border: '1px solid #2d3844', borderRadius: 5, fontSize: 11, pointerEvents: 'none', zIndex: 5 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color, letterSpacing: '.08em' }}>
+            <span style={{ width: 7, height: 7, borderRadius: '50%', background: color, display: 'inline-block' }} />
+            {type.toUpperCase()}
           </div>
-        </Panel>
-      </ReactFlow>
+          <div className="mono" style={{ margin: '7px 0', color: '#b6c0cc', fontSize: 10, overflowWrap: 'anywhere' }}>{hovered.data?.address || hovered.data?.label || hovered.id}</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Risk score</span><strong style={{ color }}>{hovered.data?.risk ?? 0}</strong></div>
+          {hovered.data?.confidence !== undefined && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Confidence</span><strong>{hovered.data.confidence}%</strong></div>}
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Balance</span><strong>{hovered.data?.balance ?? 0} ETH</strong></div>
+        </div>
+      )}
     </div>
   );
 }

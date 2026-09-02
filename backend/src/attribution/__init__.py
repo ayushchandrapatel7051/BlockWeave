@@ -116,7 +116,10 @@ class AttributionService:
             paths = await tracer.trace_forward(
                 wallet_address,
                 target_addresses=known_vasps,
-                max_depth=max_depth
+                max_depth=max_depth,
+                max_addresses=500,
+                max_paths=5,
+                deadline_seconds=300.0
             )
 
             if not paths:

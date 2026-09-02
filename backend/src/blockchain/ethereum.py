@@ -15,8 +15,14 @@ class EthereumAPI(BlockchainAPI):
 
     def __init__(self, api_key: Optional[str] = None):
         super().__init__(api_key or settings.ETHERSCAN_API_KEY)
-        self.base_url = "https://api.etherscan.io/api"
+        # Etherscan API V2 (V1 is deprecated and returns errors)
+        self.base_url = "https://api.etherscan.io/v2/api"
+        self.chain_id = 1  # Ethereum mainnet
         self.chain_name = "ethereum"
+
+    def _params(self, params: dict) -> dict:
+        """Add V2 required chainid and apikey to request params."""
+        return {"chainid": self.chain_id, "apikey": self.api_key, **params}
 
     def validate_address(self, address: str) -> bool:
         """Validate Ethereum address format."""
@@ -34,20 +40,27 @@ class EthereumAPI(BlockchainAPI):
             balance = await self.get_balance(address)
 
             # Get transaction count
-            params = {
+            params = self._params({
                 "module": "proxy",
                 "action": "eth_getTransactionCount",
                 "address": address,
                 "tag": "latest",
-                "apikey": self.api_key
-            }
+            })
 
             async with aiohttp.ClientSession() as session:
                 async with session.get(self.base_url, params=params) as response:
                     response.raise_for_status()
                     data = await response.json()
 
-            tx_count = int(data.get('result', '0x0'), 16)
+            # V2 returns the error message inside 'result' on failure
+            raw_result = data.get('result', '0x0')
+            try:
+                tx_count = int(raw_result, 16)
+            except (TypeError, ValueError):
+                logger.warning(
+                    f"Etherscan V2 returned non-hex tx count for {address}: {raw_result}"
+                )
+                tx_count = 0
 
             return WalletInfo(
                 address=address,
@@ -67,13 +80,12 @@ class EthereumAPI(BlockchainAPI):
         if not self.validate_address(address):
             raise ValueError(f"Invalid Ethereum address: {address}")
 
-        params = {
+        params = self._params({
             "module": "account",
             "action": "balance",
             "address": address,
             "tag": "latest",
-            "apikey": self.api_key
-        }
+        })
 
         try:
             async with aiohttp.ClientSession() as session:
@@ -104,7 +116,7 @@ class EthereumAPI(BlockchainAPI):
         if not self.validate_address(address):
             raise ValueError(f"Invalid Ethereum address: {address}")
 
-        params = {
+        params = self._params({
             "module": "account",
             "action": "txlist",
             "address": address,
@@ -113,8 +125,7 @@ class EthereumAPI(BlockchainAPI):
             "page": (offset // limit) + 1,
             "offset": limit,
             "sort": "desc",
-            "apikey": self.api_key
-        }
+        })
 
         try:
             async with aiohttp.ClientSession() as session:
@@ -161,12 +172,11 @@ class EthereumAPI(BlockchainAPI):
 
     async def get_transaction(self, tx_hash: str) -> Transaction:
         """Get Ethereum transaction details."""
-        params = {
+        params = self._params({
             "module": "proxy",
             "action": "eth_getTransactionByHash",
             "txhash": tx_hash,
-            "apikey": self.api_key
-        }
+        })
 
         try:
             async with aiohttp.ClientSession() as session:
@@ -174,19 +184,20 @@ class EthereumAPI(BlockchainAPI):
                     response.raise_for_status()
                     data = await response.json()
 
-            if data.get('result'):
+                if not data.get('result') or isinstance(data.get('result'), str):
+                    raise ValueError(f"Transaction not found: {tx_hash}")
+
                 tx_data = data['result']
 
                 # Convert Wei to ETH
                 value_eth = int(tx_data.get('value', '0x0'), 16) / 1e18
 
                 # Get receipt for gas used and status
-                receipt_params = {
+                receipt_params = self._params({
                     "module": "proxy",
                     "action": "eth_getTransactionReceipt",
                     "txhash": tx_hash,
-                    "apikey": self.api_key
-                }
+                })
 
                 async with session.get(self.base_url, params=receipt_params) as receipt_response:
                     receipt_response.raise_for_status()
@@ -196,7 +207,7 @@ class EthereumAPI(BlockchainAPI):
                 confirmations = 0
                 status = "pending"
 
-                if receipt_data.get('result'):
+                if receipt_data.get('result') and not isinstance(receipt_data.get('result'), str):
                     receipt = receipt_data['result']
                     gas_used = int(receipt.get('gasUsed', '0x0'), 16)
                     status = "success" if receipt.get('status') == '0x1' else "failed"
@@ -215,8 +226,6 @@ class EthereumAPI(BlockchainAPI):
                     confirmations=confirmations,
                     status=status
                 )
-            else:
-                raise ValueError(f"Transaction not found: {tx_hash}")
 
         except aiohttp.ClientError as e:
             logger.error(f"Error fetching Ethereum transaction {tx_hash}: {e}")
@@ -229,7 +238,7 @@ class EthereumAPI(BlockchainAPI):
         limit: int = 100
     ) -> List[Transaction]:
         """Get ERC-20 token transaction history."""
-        params = {
+        params = self._params({
             "module": "account",
             "action": "tokentx",
             "address": address,
@@ -238,8 +247,7 @@ class EthereumAPI(BlockchainAPI):
             "page": 1,
             "offset": limit,
             "sort": "desc",
-            "apikey": self.api_key
-        }
+        })
 
         if contract_address:
             params["contractaddress"] = contract_address
