@@ -23,7 +23,7 @@ Complete setup instructions for Windows and Ubuntu/Linux systems.
 
 | Software | Version | Purpose |
 |----------|---------|---------|
-| **Python** | 3.11+ | Backend API |
+| **Python** | 3.11 (Recommended) | Backend API |
 | **Node.js** | 18+ | Frontend |
 | **PostgreSQL** | 15+ | Relational Database |
 | **Neo4j** | 5.15+ | Graph Database |
