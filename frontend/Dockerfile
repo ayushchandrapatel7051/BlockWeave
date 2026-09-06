@@ -6,7 +6,7 @@ WORKDIR /app
 COPY package*.json ./
 
 # Install dependencies
-RUN npm ci
+RUN npm ci --loglevel=error
 
 # Copy application code
 COPY . .
@@ -15,4 +15,5 @@ COPY . .
 EXPOSE 3000
 
 # Run the application
-CMD ["npm", "run", "dev"]
+# Use 'sh -c' to ensure proper command execution on all platforms
+CMD ["sh", "-c", "npm run dev"]

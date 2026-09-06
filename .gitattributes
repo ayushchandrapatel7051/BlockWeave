@@ -1,0 +1,15 @@
+# Ensure shell scripts always use LF (Linux line endings) even on Windows
+*.sh text eol=lf
+docker-entrypoint.sh text eol=lf
+
+# Ensure Docker files use LF
+Dockerfile text eol=lf
+docker-compose.yml text eol=lf
+
+# Let Git handle these automatically
+*.js text
+*.ts text
+*.tsx text
+*.json text
+*.md text
+*.py text
