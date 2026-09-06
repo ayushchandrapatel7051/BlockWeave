@@ -79,6 +79,7 @@ logs/
 tmp/
 temp/
 *.tmp
+IMPLEMENTATION_SUMMARY.md
 
 # OS
 .DS_Store
