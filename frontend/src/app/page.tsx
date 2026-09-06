@@ -1,40 +1,487 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import Link from 'next/link';
-import { Bell, BookOpen, BriefcaseBusiness, CircleHelp, Eye, List, Map, Network, Plus, Search, Settings } from 'lucide-react';
+import { useState } from 'react';
+import { Map, Network, Plus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import LoadingScreen from '@/components/ui/LoadingScreen';
 import apiClient from '@/lib/api';
 
-type CaseRow = { id: string; wallet: string; vasp: string; risk: number; chain: string; status: string; analyst: string };
+type CaseRow = {
+  id: string;
+  wallet: string;
+  vasp: string;
+  risk: number;
+  chain: string;
+  status: string;
+  analyst: string;
+};
+
 const cases: CaseRow[] = [
-  { id: '2026-CR-0891', wallet: '0x74a2f3d8...c19e', vasp: 'Binance', risk: 73, chain: 'ETH', status: 'active', analyst: 'K. Ito · 2m' },
-  { id: '2026-CR-0887', wallet: 'bc1qzh4k...9x2p', vasp: 'Garantex', risk: 94, chain: 'BTC', status: 'critical', analyst: 'M. Rossi · 8m' },
-  { id: '2026-CR-0884', wallet: 'TQn9Y2...4mLp', vasp: 'Huobi', risk: 61, chain: 'TRX', status: 'active', analyst: 'A. Sharma · 14m' },
-  { id: '2026-CR-0881', wallet: '0x9f21e6...8a4d', vasp: 'Tornado.cash', risk: 88, chain: 'ETH', status: 'critical', analyst: 'S. Chen · 22m' },
-  { id: '2026-CR-0879', wallet: '0x3c8b1a...2f7c', vasp: 'KuCoin', risk: 54, chain: 'BSC', status: 'active', analyst: 'J. Dupont · 31m' },
-  { id: '2026-CR-0876', wallet: 'bc1qam3...7k4v', vasp: 'Coinbase', risk: 22, chain: 'BTC', status: 'closed', analyst: 'K. Ito · 1h' },
-];
-const seedActivity = [
-  { severity: 'info', title: 'Cluster expanded', detail: '+6 wallets linked to 0x74a2...c19e', time: '23s ago' },
-  { severity: 'critical', title: 'Rapid movement', detail: '$0.61M across 7 hops in 12 min', time: '23s ago' },
-  { severity: 'info', title: 'VASP heartbeat', detail: 'WazirX · API 200 · 99ms', time: '41s ago' },
-  { severity: 'info', title: 'Attribution complete', detail: '0x74a2f3...c19e → Upbit (97% confidence)', time: '53s ago' },
-  { severity: 'critical', title: 'High-risk transfer', detail: 'bc1qzh4k...9x2p · $0.88M · risk 71', time: '1m ago' },
-  { severity: 'warning', title: 'Mixer interaction', detail: 'bc1qam3...7k4v deposited to Tornado.cash', time: '1m ago' },
+  {
+    id: '2026-CR-0891',
+    wallet: '0x74a2f3d8...c19e',
+    vasp: 'Binance',
+    risk: 73,
+    chain: 'ETH',
+    status: 'active',
+    analyst: 'K. Ito · 2m',
+  },
+  {
+    id: '2026-CR-0887',
+    wallet: 'bc1qzh4k...9x2p',
+    vasp: 'Garantex',
+    risk: 94,
+    chain: 'BTC',
+    status: 'critical',
+    analyst: 'M. Rossi · 8m',
+  },
+  {
+    id: '2026-CR-0884',
+    wallet: 'TQn9Y2...4mLp',
+    vasp: 'Huobi',
+    risk: 61,
+    chain: 'TRX',
+    status: 'active',
+    analyst: 'A. Sharma · 14m',
+  },
+  {
+    id: '2026-CR-0881',
+    wallet: '0x9f21e6...8a4d',
+    vasp: 'Tornado.cash',
+    risk: 88,
+    chain: 'ETH',
+    status: 'critical',
+    analyst: 'S. Chen · 22m',
+  },
+  {
+    id: '2026-CR-0879',
+    wallet: '0x3c8b1a...2f7c',
+    vasp: 'KuCoin',
+    risk: 54,
+    chain: 'BSC',
+    status: 'active',
+    analyst: 'J. Dupont · 31m',
+  },
+  {
+    id: '2026-CR-0876',
+    wallet: 'bc1qam3...7k4v',
+    vasp: 'Coinbase',
+    risk: 22,
+    chain: 'BTC',
+    status: 'closed',
+    analyst: 'K. Ito · 1h',
+  },
 ];
 
-function Logo() { return <svg className="brand-mark" viewBox="0 0 24 24" fill="none"><path d="M12 2 22 8v8l-10 6L2 16V8l10-6Z" stroke="currentColor" strokeWidth="1.4"/><path d="M12 2v20M2 8l20 8M22 8 2 16" stroke="currentColor" strokeWidth=".6" opacity=".6"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg>; }
-function Topbar({ onCommand }: { onCommand: () => void }) { return <header className="ax-topbar"><div className="brand"><Logo/><span className="brand-name">AXIOM</span><span className="brand-sub mono">SAHYOG · IND-CERT</span></div><nav className="nav">{['Overview', 'Cases', 'Graph', 'Map', 'Feeds', 'Analytics', 'Reports'].map((item, i) => <Link key={item} className={i === 0 ? 'active' : ''} href={i === 0 ? '/' : '/'}>{item}</Link>)}</nav><button className="command-button" onClick={onCommand}><Search size={13}/><span>Search wallets, cases, VASPs...</span><kbd className="kbd">Ctrl K</kbd></button><div className="top-actions"><button className="icon-button" aria-label="Alerts"><Bell size={15}/><i className="alert-dot"/></button><button className="icon-button" aria-label="Help"><CircleHelp size={15}/></button><span className="avatar">KI</span></div></header>; }
-function Rail() { const items = [[BriefcaseBusiness, '12'], [Network, ''], [Map, ''], [List, ''], [Eye, '3'], [BookOpen, '']] as const; return <aside className="rail">{items.map(([Icon, badge], i) => <button className={`rail-button ${i === 1 ? 'active' : ''}`} key={i} aria-label="Navigation"><Icon size={16}/>{badge && <small>{badge}</small>}</button>)}<div className="rail-separator"/><div className="rail-spacer"/><button className="rail-button" aria-label="Settings"><Settings size={16}/></button></aside>; }
-function StatusBar() { const [now, setNow] = useState(new Date()); useEffect(() => { const id = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(id); }, []); return <footer className="status-bar mono"><span className="status-live">● LIVE</span><span>BTC 857,041</span><span>ETH 22,410,882</span><span>TRX 71,204,915</span><span>BSC 48,102,338</span><span>SOL 294,881,207</span><div className="status-right"><span>SAHYOG sync 2s</span><span>OFAC 2m ago</span><span>LATENCY 42ms</span><span>{now.toISOString().replace('T', ' ').slice(0, 19)} UTC</span></div></footer>; }
-function Sparkline({ color = 'var(--accent)' }: { color?: string }) { return <svg className="sparkline" viewBox="0 0 60 22" fill="none"><path d="M1 15 8 14 15 16 22 12 29 14 36 10 43 12 51 8 59 9" stroke={color} strokeWidth="1"/></svg>; }
-function ActivityFeed({ paused, onPause }: { paused: boolean; onPause: () => void }) { const [items, setItems] = useState(seedActivity); useEffect(() => { if (paused) return; const id = setInterval(() => setItems(current => [{ severity: 'info', title: 'Network heartbeat', detail: 'Transaction index synchronized', time: 'now' }, ...current].slice(0, 12)), 5000); return () => clearInterval(id); }, [paused]); return <div className="panel activity"><div className="panel-header"><span className="panel-title"><i className="tick">◆</i> Live activity <i className="status-live">●</i></span><button className="mini-button" onClick={onPause}>{paused ? 'Resume' : 'Pause'}</button></div><div className="activity-list custom-scrollbar">{items.map((item, i) => <div className="activity-item" key={`${item.title}-${i}`}><i className={`severity ${item.severity === 'critical' ? 'critical' : item.severity === 'warning' ? 'warning' : ''}`}/><div><div className="activity-message">{item.title}</div><div className="activity-detail mono">{item.detail}</div><small style={{ color: 'var(--ink-3)' }}>{item.time}</small></div></div>)}</div></div>; }
+const seedActivity = [
+  {
+    severity: 'info',
+    title: 'Cluster expanded',
+    detail: '+6 wallets linked to 0x74a2...c19e',
+    time: '23s ago',
+  },
+  {
+    severity: 'critical',
+    title: 'Rapid movement',
+    detail: '$0.61M across 7 hops in 12 min',
+    time: '23s ago',
+  },
+  {
+    severity: 'info',
+    title: 'VASP heartbeat',
+    detail: 'WazirX · API 200 · 99ms',
+    time: '41s ago',
+  },
+  {
+    severity: 'info',
+    title: 'Attribution complete',
+    detail: '0x74a2f3...c19e → Upbit (97% confidence)',
+    time: '53s ago',
+  },
+  {
+    severity: 'critical',
+    title: 'High-risk transfer',
+    detail: 'bc1qzh4k...9x2p · $0.88M · risk 71',
+    time: '1m ago',
+  },
+  {
+    severity: 'warning',
+    title: 'Mixer interaction',
+    detail: 'bc1qam3...7k4v deposited to Tornado.cash',
+    time: '1m ago',
+  },
+];
+
+function Sparkline({ color = 'var(--accent)' }: { color?: string }) {
+  return (
+    <svg className="sparkline" viewBox="0 0 60 22" fill="none">
+      <path
+        d="M1 15 8 14 15 16 22 12 29 14 36 10 43 12 51 8 59 9"
+        stroke={color}
+        strokeWidth="1"
+      />
+    </svg>
+  );
+}
+
+function ActivityFeed({ paused, onPause }: { paused: boolean; onPause: () => void }) {
+  const [items, setItems] = useState(seedActivity);
+
+  return (
+    <div className="panel activity">
+      <div className="panel-header">
+        <span className="panel-title">
+          <i className="tick">◆</i> Live activity <i className="status-live">●</i>
+        </span>
+        <button className="mini-button" onClick={onPause}>
+          {paused ? 'Resume' : 'Pause'}
+        </button>
+      </div>
+      <div className="activity-list custom-scrollbar">
+        {items.map((item, i) => (
+          <div className="activity-item" key={`${item.title}-${i}`}>
+            <i
+              className={`severity ${
+                item.severity === 'critical'
+                  ? 'critical'
+                  : item.severity === 'warning'
+                  ? 'warning'
+                  : ''
+              }`}
+            />
+            <div>
+              <div className="activity-message">{item.title}</div>
+              <div className="activity-detail mono">{item.detail}</div>
+              <small style={{ color: 'var(--ink-3)' }}>{item.time}</small>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export default function Dashboard() {
-  const router = useRouter(); const [wallet, setWallet] = useState(''); const [loading, setLoading] = useState(false); const [commandOpen, setCommandOpen] = useState(false); const [paused, setPaused] = useState(false); const [error, setError] = useState<string | null>(null);
-  useEffect(() => { const fn = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setCommandOpen(value => !value); } if (e.key === 'Escape') setCommandOpen(false); }; window.addEventListener('keydown', fn); return () => window.removeEventListener('keydown', fn); }, []);
-  async function analyze() { if (!wallet.trim() || loading) return; setLoading(true); setError(null); try { const result = await apiClient.analyzeWallet({ wallet_address: wallet.trim() }); if (result?.analysis_id) { router.push(`/analysis/${result.analysis_id}`); return; } setError('The analysis service did not return an analysis ID.'); setLoading(false); } catch (err) { const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail; setError(detail ? `Analysis request rejected: ${detail}` : 'Could not reach the analysis service at localhost:8000. The backend appears to be offline or unreachable.'); setLoading(false); } }
-  return <div className="ax-app"><Topbar onCommand={() => setCommandOpen(true)}/><Rail/><main className="workspace"><section className="column left-column custom-scrollbar"><div className="panel"><div className="panel-header"><span className="panel-title"><i className="tick">◆</i> Overview</span><div><button className="mini-button active">24H</button> <button className="mini-button">7D</button> <button className="mini-button">30D</button></div></div><div className="metric-grid">{[['Active cases', '127', '+12%', ''], ['Critical alerts', '23', '+4', 'crit'], ['Attribution rate', '87.3%', '+2.1pt', 'good'], ['Wallets under watch', '4.2K', '+184', '']].map(([label, value, delta, tone]) => <div className="metric" key={label}><span className="metric-label">{label}</span><Sparkline color={tone === 'crit' ? 'var(--crit)' : tone === 'good' ? 'var(--good)' : undefined}/><div className={`metric-value ${tone}`}>{value}</div><div className="metric-delta">▲ {delta} <span style={{ color: 'var(--ink-3)' }}>vs 30d</span></div></div>)}</div></div><div className="panel" style={{ flex: 1 }}><div className="panel-header"><span className="panel-title"><i className="tick">◆</i> Investigations (10)</span><div><button className="mini-button">Filter</button> <button className="mini-button"><Plus size={11}/> New</button></div></div><div className="panel-body custom-scrollbar"><table className="cases-table"><thead><tr><th>Risk</th><th>Case</th><th>Wallet</th><th>Chain</th></tr></thead><tbody>{cases.map(item => <tr key={item.id} onClick={() => router.push(`/analysis/${item.id}`)}><td className={item.risk >= 80 ? 'risk-critical' : item.risk < 40 ? 'risk-good' : ''}><span className="risk-bar"><i style={{ width: `${item.risk}%`, background: item.risk >= 80 ? 'var(--crit)' : item.risk < 40 ? 'var(--good)' : 'var(--warn)' }}/></span>{item.risk}</td><td><b className="mono">{item.id.replace('2026-', '')}</b><small style={{ display: 'block', color: 'var(--ink-3)' }}>{item.analyst}</small></td><td><span className="mono">{item.wallet}</span><small style={{ display: 'block', color: 'var(--ink-3)' }}>{item.vasp}</small></td><td><span className="chain">{item.chain}</span></td></tr>)}</tbody></table></div></div></section><section className="column center-column"><div className="panel" style={{ height: '100%' }}><div className="panel-header"><span className="panel-title"><i className="tick">◆</i> Wallet network <span className="mono" style={{ color: 'var(--ink-3)', textTransform: 'none', letterSpacing: 0 }}>0x74a2...c19e</span></span><div><button className="mini-button active">Force</button> <button className="mini-button">Radial</button> <button className="mini-button">Labels</button></div></div><div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}><div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '20px' }}><Network size={44} strokeWidth={1.2} color="var(--accent)" style={{ marginBottom: 18, opacity: 0.9 }}/><div style={{ textAlign: 'center', maxWidth: 420, marginBottom: 24 }}><strong style={{ display: 'block', fontSize: 16, marginBottom: 6, color: 'var(--ink-0)' }}>Select an investigation</strong><span style={{ color: 'var(--ink-2)', fontSize: 12 }}>Analyze a wallet to open its network</span></div><div style={{ display: 'flex', gap: 10, width: '100%', maxWidth: 480 }}><input value={wallet} onChange={event => setWallet(event.target.value)} onKeyDown={event => event.key === 'Enter' && analyze()} placeholder="Wallet address..." style={{ flex: 1, height: 38, padding: '0 14px', background: 'var(--bg-2)', border: '1px solid var(--line-strong)', borderRadius: 5, color: 'var(--ink-0)', fontSize: 13, outline: 'none', transition: 'border-color 0.15s' }} onFocus={e => e.target.style.borderColor = 'var(--accent)'} onBlur={e => e.target.style.borderColor = 'var(--line-strong)'}/><button className="btn-primary" onClick={analyze} style={{ height: 38, padding: '0 20px', whiteSpace: 'nowrap' }}>Find network</button></div></div><div style={{ borderTop: '1px solid var(--line)', padding: '16px 20px', background: 'var(--bg-2)' }}><div className="mono" style={{ fontSize: 10, color: 'var(--ink-3)', marginBottom: 10, letterSpacing: '.1em' }}>QUICK START</div><div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>{[['0x28C6c06298d514Db089934071355E5743bf21d60', 'Binance Hot Wallet'], ['0x71660c4005BA85c37ccec55d0C4493E66Fe775d3', 'Coinbase Wallet'], ['0x2910543Af39abA0Cd09dBb2D50200b3E800A63D2', 'Kraken Exchange'], ['0x876EabF441B2EE5B5b0554Fd502a8E0600950cFa', 'Bitfinex Hot Wallet']].map(([addr, label]) => <button key={addr} onClick={() => { setWallet(addr); }} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', padding: '10px 12px', background: 'var(--bg-1)', border: '1px solid var(--line-strong)', borderRadius: 5, textAlign: 'left', transition: 'all 0.15s' }} onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--accent)'; e.currentTarget.style.background = 'var(--bg-3)'; }} onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--line-strong)'; e.currentTarget.style.background = 'var(--bg-1)'; }}><span className="mono" style={{ fontSize: 10, color: 'var(--ink-1)', marginBottom: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%' }}>{addr.slice(0, 10)}...{addr.slice(-6)}</span><span style={{ fontSize: 11, color: 'var(--ink-2)' }}>{label}</span></button>)}</div></div></div></div></section><section className="column right-column"><ActivityFeed paused={paused} onPause={() => setPaused(value => !value)}/><div className="panel" style={{ flex: '0 0 245px' }}><div className="panel-header"><span className="panel-title"><i className="tick">◆</i> VASP exposure</span><button className="mini-button active">Risk</button></div><div className="empty-state"><Map size={80} strokeWidth={.7} color="var(--line-strong)"/><span>18 tracked providers</span></div></div></section></main><StatusBar/>{(loading || error) && <LoadingScreen error={error} onRetry={error ? analyze : undefined} onDismiss={error ? () => { setError(null); setLoading(false); } : undefined}/>} {commandOpen && <div onClick={() => setCommandOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 40, background: 'rgba(0,0,0,.65)', display: 'grid', placeItems: 'start center', paddingTop: '12vh' }}><div onClick={event => event.stopPropagation()} className="panel" style={{ width: 'min(640px, 90vw)', border: '1px solid var(--line-strong)', borderRadius: 8 }}><div style={{ display: 'flex', gap: 10, padding: 16, borderBottom: '1px solid var(--line)' }}><Search size={16}/><input autoFocus placeholder="Search wallets, cases, VASPs, actions..." style={{ flex: 1, background: 'none', border: 0, outline: 0, color: 'var(--ink-0)' }}/><kbd className="kbd">ESC</kbd></div><div className="section-pad mono" style={{ color: 'var(--ink-2)' }}>Recent<br/><br/>Analyze wallet network<br/>Open case 2026-CR-0891<br/>Export investigation report</div></div></div>}</div>;
+  const router = useRouter();
+  const [wallet, setWallet] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function analyze() {
+    if (!wallet.trim() || loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await apiClient.analyzeWallet({ wallet_address: wallet.trim() });
+      if (result?.analysis_id) {
+        router.push(`/analysis/${result.analysis_id}`);
+        return;
+      }
+      setError('The analysis service did not return an analysis ID.');
+      setLoading(false);
+    } catch (err) {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data
+        ?.detail;
+      setError(
+        detail
+          ? `Analysis request rejected: ${detail}`
+          : 'Could not reach the analysis service at localhost:8000. The backend appears to be offline or unreachable.'
+      );
+      setLoading(false);
+    }
+  }
+
+  return (
+    <>
+      <main className="workspace">
+        <section className="column left-column custom-scrollbar">
+          <div className="panel">
+            <div className="panel-header">
+              <span className="panel-title">
+                <i className="tick">◆</i> Overview
+              </span>
+              <div>
+                <button className="mini-button active">24H</button>{' '}
+                <button className="mini-button">7D</button>{' '}
+                <button className="mini-button">30D</button>
+              </div>
+            </div>
+            <div className="metric-grid">
+              {[
+                ['Active cases', '127', '+12%', ''],
+                ['Critical alerts', '23', '+4', 'crit'],
+                ['Attribution rate', '87.3%', '+2.1pt', 'good'],
+                ['Wallets under watch', '4.2K', '+184', ''],
+              ].map(([label, value, delta, tone]) => (
+                <div className="metric" key={label}>
+                  <span className="metric-label">{label}</span>
+                  <Sparkline
+                    color={
+                      tone === 'crit'
+                        ? 'var(--crit)'
+                        : tone === 'good'
+                        ? 'var(--good)'
+                        : undefined
+                    }
+                  />
+                  <div className={`metric-value ${tone}`}>{value}</div>
+                  <div className="metric-delta">
+                    ▲ {delta} <span style={{ color: 'var(--ink-3)' }}>vs 30d</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="panel" style={{ flex: 1 }}>
+            <div className="panel-header">
+              <span className="panel-title">
+                <i className="tick">◆</i> Investigations (10)
+              </span>
+              <div>
+                <button className="mini-button">Filter</button>{' '}
+                <button className="mini-button" onClick={() => router.push('/cases')}>
+                  <Plus size={11} /> New
+                </button>
+              </div>
+            </div>
+            <div className="panel-body custom-scrollbar">
+              <table className="cases-table">
+                <thead>
+                  <tr>
+                    <th>Risk</th>
+                    <th>Case</th>
+                    <th>Wallet</th>
+                    <th>Chain</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cases.map(item => (
+                    <tr key={item.id} onClick={() => router.push(`/analysis/${item.id}`)}>
+                      <td
+                        className={
+                          item.risk >= 80 ? 'risk-critical' : item.risk < 40 ? 'risk-good' : ''
+                        }
+                      >
+                        <span className="risk-bar">
+                          <i
+                            style={{
+                              width: `${item.risk}%`,
+                              background:
+                                item.risk >= 80
+                                  ? 'var(--crit)'
+                                  : item.risk < 40
+                                  ? 'var(--good)'
+                                  : 'var(--warn)',
+                            }}
+                          />
+                        </span>
+                        {item.risk}
+                      </td>
+                      <td>
+                        <b className="mono">{item.id.replace('2026-', '')}</b>
+                        <small style={{ display: 'block', color: 'var(--ink-3)' }}>
+                          {item.analyst}
+                        </small>
+                      </td>
+                      <td>
+                        <span className="mono">{item.wallet}</span>
+                        <small style={{ display: 'block', color: 'var(--ink-3)' }}>
+                          {item.vasp}
+                        </small>
+                      </td>
+                      <td>
+                        <span className="chain">{item.chain}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+        <section className="column center-column">
+          <div className="panel" style={{ height: '100%' }}>
+            <div className="panel-header">
+              <span className="panel-title">
+                <i className="tick">◆</i> Wallet network{' '}
+                <span
+                  className="mono"
+                  style={{ color: 'var(--ink-3)', textTransform: 'none', letterSpacing: 0 }}
+                >
+                  0x74a2...c19e
+                </span>
+              </span>
+              <div>
+                <button className="mini-button active">Force</button>{' '}
+                <button className="mini-button">Radial</button>{' '}
+                <button className="mini-button">Labels</button>
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+              <div
+                style={{
+                  flex: 1,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '20px',
+                }}
+              >
+                <Network
+                  size={44}
+                  strokeWidth={1.2}
+                  color="var(--accent)"
+                  style={{ marginBottom: 18, opacity: 0.9 }}
+                />
+                <div style={{ textAlign: 'center', maxWidth: 420, marginBottom: 24 }}>
+                  <strong
+                    style={{
+                      display: 'block',
+                      fontSize: 16,
+                      marginBottom: 6,
+                      color: 'var(--ink-0)',
+                    }}
+                  >
+                    Select an investigation
+                  </strong>
+                  <span style={{ color: 'var(--ink-2)', fontSize: 12 }}>
+                    Analyze a wallet to open its network
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: 10, width: '100%', maxWidth: 480 }}>
+                  <input
+                    value={wallet}
+                    onChange={event => setWallet(event.target.value)}
+                    onKeyDown={event => event.key === 'Enter' && analyze()}
+                    placeholder="Wallet address..."
+                    style={{
+                      flex: 1,
+                      height: 38,
+                      padding: '0 14px',
+                      background: 'var(--bg-2)',
+                      border: '1px solid var(--line-strong)',
+                      borderRadius: 5,
+                      color: 'var(--ink-0)',
+                      fontSize: 13,
+                      outline: 'none',
+                      transition: 'border-color 0.15s',
+                    }}
+                    onFocus={e => (e.target.style.borderColor = 'var(--accent)')}
+                    onBlur={e => (e.target.style.borderColor = 'var(--line-strong)')}
+                  />
+                  <button
+                    className="btn-primary"
+                    onClick={analyze}
+                    style={{ height: 38, padding: '0 20px', whiteSpace: 'nowrap' }}
+                  >
+                    Find network
+                  </button>
+                </div>
+              </div>
+              <div
+                style={{
+                  borderTop: '1px solid var(--line)',
+                  padding: '16px 20px',
+                  background: 'var(--bg-2)',
+                }}
+              >
+                <div
+                  className="mono"
+                  style={{
+                    fontSize: 10,
+                    color: 'var(--ink-3)',
+                    marginBottom: 10,
+                    letterSpacing: '.1em',
+                  }}
+                >
+                  QUICK START
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  {[
+                    ['0x28C6c06298d514Db089934071355E5743bf21d60', 'Binance Hot Wallet'],
+                    ['0x71660c4005BA85c37ccec55d0C4493E66Fe775d3', 'Coinbase Wallet'],
+                    ['0x2910543Af39abA0Cd09dBb2D50200b3E800A63D2', 'Kraken Exchange'],
+                    ['0x876EabF441B2EE5B5b0554Fd502a8E0600950cFa', 'Bitfinex Hot Wallet'],
+                  ].map(([addr, label]) => (
+                    <button
+                      key={addr}
+                      onClick={() => {
+                        setWallet(addr);
+                      }}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'flex-start',
+                        padding: '10px 12px',
+                        background: 'var(--bg-1)',
+                        border: '1px solid var(--line-strong)',
+                        borderRadius: 5,
+                        textAlign: 'left',
+                        transition: 'all 0.15s',
+                      }}
+                      onMouseEnter={e => {
+                        e.currentTarget.style.borderColor = 'var(--accent)';
+                        e.currentTarget.style.background = 'var(--bg-3)';
+                      }}
+                      onMouseLeave={e => {
+                        e.currentTarget.style.borderColor = 'var(--line-strong)';
+                        e.currentTarget.style.background = 'var(--bg-1)';
+                      }}
+                    >
+                      <span
+                        className="mono"
+                        style={{
+                          fontSize: 10,
+                          color: 'var(--ink-1)',
+                          marginBottom: 4,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          width: '100%',
+                        }}
+                      >
+                        {addr.slice(0, 10)}...{addr.slice(-6)}
+                      </span>
+                      <span style={{ fontSize: 11, color: 'var(--ink-2)' }}>{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section className="column right-column">
+          <ActivityFeed paused={paused} onPause={() => setPaused(value => !value)} />
+          <div className="panel" style={{ flex: '0 0 245px' }}>
+            <div className="panel-header">
+              <span className="panel-title">
+                <i className="tick">◆</i> VASP exposure
+              </span>
+              <button className="mini-button active">Risk</button>
+            </div>
+            <div className="empty-state">
+              <Map size={80} strokeWidth={0.7} color="var(--line-strong)" />
+              <span>18 tracked providers</span>
+            </div>
+          </div>
+        </section>
+      </main>
+      {(loading || error) && (
+        <LoadingScreen
+          error={error}
+          onRetry={error ? analyze : undefined}
+          onDismiss={
+            error
+              ? () => {
+                  setError(null);
+                  setLoading(false);
+                }
+              : undefined
+          }
+        />
+      )}
+    </>
+  );
 }
