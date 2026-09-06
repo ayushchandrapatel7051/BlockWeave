@@ -80,6 +80,49 @@ ETHEREUM_VASPS = [
     ("0x00bdb5699745f5b860228c8f939abf1b9ae374ed", "Bitstamp", "hot_wallet", 85, False),
     ("0x1522900b6dafac587d499a862861c0869be6e428", "Bitstamp", "hot_wallet", 85, False),
     ("0x32Be343B94f860124dC4fEe278FDCBD38C102D88", "Poloniex", "hot_wallet", 85, False),
+    # Additional Binance addresses (deposit addresses)
+    ("0x8894E0a0c962CB723c1976a4421c95949bE2D4E3", "Binance", "hot_wallet", 90, True),
+    ("0xA344c7ada83113b3B56941F6e85bf2Eb425949f3", "Binance", "hot_wallet", 85, True),
+    ("0x5521a68D4F8253fC44bFb1490249369b3E299a4a", "Binance", "deposit", 85, False),
+    ("0x708396f17127c42383E3b9014072679b2F60B82f", "Binance", "hot_wallet", 85, False),
+    ("0xBE0eB53F46cd790Cd13851d5EFf43D12404d33E8", "Binance", "hot_wallet", 85, True),
+    ("0xF977814e90dA44bFA03b6295A0616a897441aceC", "Binance", "cold_wallet", 95, True),
+    ("0x001866Ae5B3de6caa5a51543FD9fB64f524F5478", "Binance", "hot_wallet", 85, False),
+    ("0x85b931A32a0725Be14285B66f1a22178c672d69B", "Binance", "hot_wallet", 85, False),
+    # Additional Coinbase addresses
+    ("0x02466E547BfDAb679fC49e96bBfc62B9747D997C", "Coinbase", "hot_wallet", 90, False),
+    ("0xD688AEA8f7d450909AdE10C47FaA95707b0682d9", "Coinbase", "hot_wallet", 90, False),
+    ("0x6B76F8B1e9E59913BfE758821887311bA1805cAB", "Coinbase", "hot_wallet", 85, False),
+    ("0x881D4032aBE4188594064928B5e4850802853d84", "Coinbase", "deposit", 85, False),
+    ("0x8b3DfF83cd08699Cc335e18598b76C6D47c53f7c", "Coinbase", "hot_wallet", 85, False),
+    # Additional Kraken addresses
+    ("0x53d284357ec70cE289D6D64134DfAc8E511c8a3D", "Kraken", "hot_wallet", 90, True),
+    ("0x89e51fA8CA5D66cd220bAed62ED01e8951aa7c40", "Kraken", "hot_wallet", 85, False),
+    ("0xAe2D4617c862309A3d75A0fFB358c7a5009c673F", "Kraken", "hot_wallet", 85, False),
+    # Additional OKX addresses
+    ("0x98EC059Dc3aDFBdd63429454aEB0c990FBA4A128", "OKX", "hot_wallet", 90, False),
+    ("0x2c8FbB630289363Ac80705A1a61273f76fD5a161", "OKX", "hot_wallet", 85, False),
+    ("0x59448Fe20378357F206880C58068f095aE63d5A5", "OKX", "hot_wallet", 85, False),
+    # Additional Huobi addresses
+    ("0x6748F50f686bfbcA6Fe8ad62b22228b87F31ff2b", "Huobi", "hot_wallet", 90, False),
+    ("0x1062a747393198f70F71ec65A582423Dba7E5Ab3", "Huobi", "hot_wallet", 85, False),
+    ("0xeEe28d484628d41A82d01e21d12E2E78D69920da", "Huobi", "hot_wallet", 85, False),
+    # Additional Gate.io addresses
+    ("0x1C4b70a3968436B9A0a9cf5205c787eb81Bb558c", "Gate.io", "hot_wallet", 85, False),
+    ("0xC882b111A75C0c657fC507C04FbFcD2cC984F071", "Gate.io", "hot_wallet", 85, False),
+    # Additional KuCoin addresses
+    ("0xD6216fC19DB775Df9774a6E33526131dA7D19a2c", "KuCoin", "hot_wallet", 85, False),
+    ("0xf16E9B0D03470827A95CDfd0Cb8a8A3b46969B91", "KuCoin", "hot_wallet", 85, False),
+    ("0xcaD621da75a66c7A8f4FF86D30A2bF981Bfc8FdD", "KuCoin", "hot_wallet", 85, False),
+    # Additional Crypto.com addresses
+    ("0x72A53cDBBcc1b9efa39c834A540550e23463AAcB", "Crypto.com", "hot_wallet", 90, False),
+    ("0x7758E507850Da48Cd47df1fB5F875c23E3340c50", "Crypto.com", "hot_wallet", 85, False),
+    # Additional Bitfinex addresses
+    ("0x1151314c646Ce4E0eFD76d1aF4760aE66a9Fe30F", "Bitfinex", "hot_wallet", 85, False),
+    ("0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0", "Bitfinex", "hot_wallet", 85, False),
+    # Additional Bybit addresses
+    ("0xB38e8c17e38363aF6EbdCb3dAE12e0243582891D", "Bybit", "hot_wallet", 85, False),
+    ("0xEEF23B9e1DAa08F5b7B3E5303d6c88F97a4d50A2", "Bybit", "hot_wallet", 85, False),
 ]
 
 # --------------------------------------------------------------------------

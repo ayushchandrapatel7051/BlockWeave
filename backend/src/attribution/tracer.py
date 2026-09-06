@@ -15,6 +15,10 @@ from src.utils.logger import logger
 from src.utils.config import settings
 
 
+# Maximum number of destinations to expand per address (prevents hub exhaustion)
+MAX_FANOUT_PER_NODE = 20
+
+
 @dataclass
 class TransactionPath:
     """Represents a path from source wallet to destination."""
@@ -43,6 +47,10 @@ class TransactionTracer:
         self.chain = chain
         self.max_depth = max_depth or settings.DEFAULT_TRANSACTION_DEPTH
         self.api = BlockchainFactory.create(chain)
+
+        # Track termination reasons
+        self.deadline_exceeded = False
+        self.budget_exceeded = False
 
     async def trace_forward(
         self,
@@ -78,6 +86,11 @@ class TransactionTracer:
         # Normalize targets to lowercase — Etherscan returns checksummed
         # addresses while our DB stores lowercase, so raw comparisons fail
         targets_lower = {a.lower() for a in target_addresses} if target_addresses else None
+
+        # Reset termination flags
+        self.deadline_exceeded = False
+        self.budget_exceeded = False
+
         logger.info(
             f"Starting forward trace from {start_address} "
             f"(max_depth: {max_depth}, budget: {max_addresses} addresses, "
@@ -104,12 +117,14 @@ class TransactionTracer:
             if len(best_paths) >= max_paths:
                 break
             if expanded >= max_addresses:
+                self.budget_exceeded = True
                 logger.warning(
                     f"Trace budget reached ({expanded} addresses) — stopping early "
                     f"with {len(best_paths)} paths found"
                 )
                 break
             if _time.monotonic() > deadline:
+                self.deadline_exceeded = True
                 logger.warning(
                     f"Trace deadline reached ({deadline_seconds}s) — stopping early "
                     f"with {len(best_paths)} paths found"
@@ -129,13 +144,27 @@ class TransactionTracer:
                 continue
 
             try:
-                # Get outgoing transactions — a single Etherscan call covers
-                # up to `limit` txs, so 100 is the same cost as 50
-                # For deep traces, limit to 50 to reduce processing time
+                # Get outgoing transactions - both native and ERC-20 token transfers
+                # For Ethereum, this is critical as most exchange deposits are USDT/USDC
                 transactions = await self.api.get_transactions(
                     current_address,
                     limit=50 if depth >= 2 else 100
                 )
+
+                # For Ethereum, also get ERC-20 token transfers
+                if self.chain == "ethereum" and hasattr(self.api, 'get_erc20_transactions'):
+                    try:
+                        token_txs = await self.api.get_erc20_transactions(
+                            current_address,
+                            limit=50 if depth >= 2 else 100
+                        )
+                        transactions.extend(token_txs)
+                        logger.debug(
+                            f"Added {len(token_txs)} ERC-20 token transfers for {current_address}"
+                        )
+                    except Exception as token_err:
+                        logger.warning(f"Failed to fetch token transfers for {current_address}: {token_err}")
+
                 transactions_fetched += len(transactions)
                 expanded += 1
 
@@ -153,7 +182,23 @@ class TransactionTracer:
                     and tx.to_address
                     and tx.to_address not in ("unknown", "contract_creation")
                 ]
+
+                # OPTIMIZATION: Skip contract addresses (they consume slots but have no outgoing txs)
+                if len(outgoing) == 0 and len(transactions) > 20:
+                    logger.debug(
+                        f"Skipping {current_address} - likely a contract "
+                        f"({len(transactions)} txs but 0 outgoing)"
+                    )
+                    continue
+
                 outgoing.sort(key=lambda tx: tx.value, reverse=True)
+
+                # OPTIMIZATION: Cap fan-out to prevent hub addresses from flooding the frontier
+                if len(outgoing) > MAX_FANOUT_PER_NODE:
+                    logger.debug(
+                        f"Capping {current_address} fan-out from {len(outgoing)} to {MAX_FANOUT_PER_NODE}"
+                    )
+                    outgoing = outgoing[:MAX_FANOUT_PER_NODE]
 
                 for tx in outgoing:
                     recipient = tx.to_address.lower()

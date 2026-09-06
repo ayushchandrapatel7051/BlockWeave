@@ -43,11 +43,18 @@ services:
       NEO4J_USER: neo4j
       NEO4J_PASSWORD: neo4j_password
       REDIS_URL: redis://redis:6379/0
+      # Add your API keys here or use env_file
+      ETHERSCAN_API_KEY: ${ETHERSCAN_API_KEY:-}
+      BLOCKCYPHER_API_KEY: ${BLOCKCYPHER_API_KEY:-}
+      TRONGRID_API_KEY: ${TRONGRID_API_KEY:-}
+      POLYGONSCAN_API_KEY: ${POLYGONSCAN_API_KEY:-}
+      BSCSCAN_API_KEY: ${BSCSCAN_API_KEY:-}
     ports:
       - "8000:8000"
     volumes:
       - ./backend:/app
       - ./data:/data
+      - ./logs:/app/logs
     depends_on:
       - postgres
       - neo4j

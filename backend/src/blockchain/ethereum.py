@@ -13,6 +13,9 @@ from src.utils.logger import logger
 class EthereumAPI(BlockchainAPI):
     """Ethereum blockchain API client using Etherscan."""
 
+    # Etherscan API maximum page size
+    MAX_PAGE_SIZE = 1000
+
     def __init__(self, api_key: Optional[str] = None):
         super().__init__(api_key or settings.ETHERSCAN_API_KEY)
         # Etherscan API V2 (V1 is deprecated and returns errors)
@@ -112,9 +115,12 @@ class EthereumAPI(BlockchainAPI):
         limit: int = 100,
         offset: int = 0
     ) -> List[Transaction]:
-        """Get Ethereum transaction history."""
+        """Get Ethereum transaction history (native ETH transfers only)."""
         if not self.validate_address(address):
             raise ValueError(f"Invalid Ethereum address: {address}")
+
+        # Cap at API maximum
+        limit = min(limit, self.MAX_PAGE_SIZE)
 
         params = self._params({
             "module": "account",
@@ -238,6 +244,9 @@ class EthereumAPI(BlockchainAPI):
         limit: int = 100
     ) -> List[Transaction]:
         """Get ERC-20 token transaction history."""
+        # Cap at API maximum
+        limit = min(limit, self.MAX_PAGE_SIZE)
+
         params = self._params({
             "module": "account",
             "action": "tokentx",

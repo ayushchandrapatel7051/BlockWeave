@@ -123,12 +123,25 @@ class AttributionService:
             )
 
             if not paths:
-                # No paths found
-                logger.info(f"No paths to VASPs found for {wallet_address}")
+                # No paths found - determine termination reason
+                termination_reason = "exhausted"
+                if tracer.deadline_exceeded:
+                    termination_reason = "deadline_exceeded"
+                elif tracer.budget_exceeded:
+                    termination_reason = "budget_exceeded"
+
+                message = "No clear path to known VASPs found"
+                if termination_reason == "deadline_exceeded":
+                    message = "Analysis stopped due to time limit (300s). The wallet may connect to exchanges beyond the explored depth."
+                elif termination_reason == "budget_exceeded":
+                    message = "Analysis stopped due to address budget limit. The wallet may connect to exchanges beyond the explored addresses."
+
+                logger.info(f"No paths to VASPs found for {wallet_address} (reason: {termination_reason})")
 
                 return {
                     "status": "no_attribution",
-                    "message": "No clear path to known VASPs found",
+                    "message": message,
+                    "termination_reason": termination_reason,
                     "wallet_address": wallet_address,
                     "chain": chain,
                     "wallet_info": self._format_wallet_info(wallet_info),
