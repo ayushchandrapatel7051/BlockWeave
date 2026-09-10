@@ -43,6 +43,11 @@ def get_db() -> Generator[Session, None, None]:
 def init_db() -> None:
     """Initialize database tables."""
     try:
+        # Import models so they register on Base.metadata. Without this,
+        # create_all is a silent no-op when called from a process that has
+        # not imported src.models (e.g. scripts, alembic env).
+        from src import models  # noqa: F401
+
         Base.metadata.create_all(bind=engine)
         logger.info("Database tables created successfully")
     except Exception as e:

@@ -7,6 +7,28 @@ from dataclasses import dataclass
 from datetime import datetime
 
 
+class BlockchainAPIError(Exception):
+    """Raised when a blockchain data provider returns a real API error.
+
+    This is deliberately NOT raised for legitimate empty results (e.g.
+    Etherscan's "No transactions found") — only for genuine failures such
+    as rate limits, invalid API keys, or malformed requests. Callers must
+    never silently convert these into "0 transactions".
+    """
+
+    def __init__(self, provider: str, action: str, message: str,
+                 http_status: Optional[int] = None, detail: Any = None):
+        self.provider = provider
+        self.action = action
+        self.http_status = http_status
+        self.detail = detail
+        super().__init__(
+            f"{provider} API error (action={action}"
+            + (f", http={http_status}" if http_status else "")
+            + f"): {message}"
+        )
+
+
 @dataclass
 class Transaction:
     """Standard transaction structure across all blockchains."""

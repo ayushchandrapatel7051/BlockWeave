@@ -277,6 +277,7 @@ async def get_analysis_result(
                 "confidence_score": float(analysis.confidence_score) if analysis.confidence_score else 0.0,
                 "confidence_level": "high" if (analysis.confidence_score or 0) >= 75 else "medium",
                 "hops": analysis.hops or 0,
+                "direction": (graph or {}).get("attribution_direction") or "outgoing",
                 "path": analysis.transaction_path or [analysis.wallet_address],
                 "deposit_address": analysis.deposit_address,
                 "total_value_traced": 0.0,  # TODO: calculate from path

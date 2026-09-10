@@ -25,10 +25,13 @@ class TransactionPath:
     source_address: str
     destination_address: str
     hops: int
-    path: List[str]  # List of wallet addresses in order
+    path: List[str]  # List of wallet addresses in money-flow order
     transactions: List[Transaction] = field(default_factory=list)
     total_value: float = 0.0
     last_transaction_time: Optional[datetime] = None
+    # "outgoing": wallet sent funds toward the VASP (deposit direction).
+    # "incoming": the VASP sent funds toward the wallet (withdrawal direction).
+    direction: str = "outgoing"
 
 
 class TransactionTracer:
@@ -51,6 +54,10 @@ class TransactionTracer:
         # Track termination reasons
         self.deadline_exceeded = False
         self.budget_exceeded = False
+
+        # Diagnostics from the last trace_forward run (raw counts,
+        # discovered/known/intersection address counts, ...)
+        self.last_trace_stats: Dict[str, Any] = {}
 
         # Full transaction graph explored during tracing.
         # Nodes/edges are retained regardless of whether a VASP is found,
@@ -110,13 +117,26 @@ class TransactionTracer:
         deadline_seconds: float = 300.0
     ) -> List[TransactionPath]:
         """
-        Trace transactions forward (following money out) using level-order
-        BFS: every address at depth D is expanded before any address at
-        depth D+1, so the NEAREST VASP is always found first and low-value
-        bridge paths are not starved.
+        Trace transactions from a wallet to find paths to known VASPs,
+        following money BOTH ways:
+
+          * outgoing (forward): wallet -> ... -> VASP  (deposit direction)
+          * incoming (backward): VASP -> ... -> wallet  (withdrawal direction)
+
+        Uses level-order BFS: every address at depth D is expanded before any
+        address at depth D+1, so the NEAREST VASP is always found first.
+
+        A transaction path never mixes directions — a path is a coherent
+        money-flow chain. The root's counterparties are checked in both
+        directions; deeper nodes continue only in the direction they were
+        reached from.
 
         Once a VASP is found at depth D, the search finishes the current
         depth level and stops — no farther path can beat it.
+
+        The FULL explored graph (both directions) is recorded in
+        self.graph_nodes / self.graph_edges regardless of whether any VASP
+        is found, so visualization never depends on attribution.
 
         Args:
             start_address: Starting wallet address
@@ -145,9 +165,10 @@ class TransactionTracer:
         self._record_node(start_address, 0, node_type="root")
 
         logger.info(
-            f"Starting forward trace from {start_address} "
+            f"Starting forward trace from {start_address} on {self.chain} "
             f"(max_depth: {max_depth}, budget: {max_addresses} addresses, "
-            f"deadline: {deadline_seconds}s)"
+            f"deadline: {deadline_seconds}s, "
+            f"targets: {len(targets_lower) if targets_lower else 0} known VASP addresses)"
         )
 
         # Dedupe paths per destination VASP — keep the highest-value path.
@@ -155,19 +176,27 @@ class TransactionTracer:
         best_hops = max_depth + 1  # hops of the nearest VASP found so far
         visited = {start_address.lower()}
 
-        # Priority queue: (depth, counter, address, path).
+        # Priority queue: (depth, counter, address, path, direction).
         # Depth-first ordering keeps the search level-order (nearest VASPs
         # surface first); counter preserves discovery order within a level.
         # Outgoing txs are pushed highest-value first, so value still
         # breaks ties — without starving low-value bridge paths.
+        #
+        # direction: 'both' (root only), 'fwd' (follow money out),
+        # 'bwd' (follow money in).
         counter = 0
-        heap: list = [(0, counter, start_address, [start_address])]
+        heap: list = [(0, counter, start_address, [start_address], "both")]
 
         transactions_fetched = 0
         expanded = 0
+        root_outgoing = 0
+        root_incoming = 0
 
         while heap:
             if len(best_paths) >= max_paths:
+                logger.debug(
+                    f"Stopping trace: {len(best_paths)} paths found (max_paths={max_paths})"
+                )
                 break
             if expanded >= max_addresses:
                 self.budget_exceeded = True
@@ -184,27 +213,31 @@ class TransactionTracer:
                 )
                 break
 
-            depth, _, current_address, path = heapq.heappop(heap)
+            depth, _, current_address, path, direction = heapq.heappop(heap)
 
             # Expanding this node can only produce paths deeper than the
             # nearest VASP already found — and the heap is depth-ordered,
             # so nothing remaining can be nearer. Stop.
             if depth >= best_hops:
+                logger.debug(f"Not expanding {current_address}: depth {depth} >= best hops {best_hops}")
                 break
 
             # Stop if max depth reached
             if depth >= max_depth:
+                logger.debug(
+                    f"Not expanding {current_address}: depth {depth} reached max_depth {max_depth}"
+                )
                 continue
 
             try:
-                # Get outgoing transactions - both native and ERC-20 token transfers
-                # For Ethereum, this is critical as most exchange deposits are USDT/USDC
+                # One API call returns BOTH incoming and outgoing txs.
+                # For Ethereum, also fetch ERC-20 token transfers — most
+                # exchange deposits are USDT/USDC.
                 transactions = await self.api.get_transactions(
                     current_address,
                     limit=50 if depth >= 2 else 100
                 )
 
-                # For Ethereum, also get ERC-20 token transfers
                 if self.chain == "ethereum" and hasattr(self.api, 'get_erc20_transactions'):
                     try:
                         token_txs = await self.api.get_erc20_transactions(
@@ -221,81 +254,129 @@ class TransactionTracer:
                 transactions_fetched += len(transactions)
                 expanded += 1
 
-                logger.debug(
-                    f"Address {current_address} at depth {depth}: "
-                    f"{len(transactions)} transactions"
-                )
-
-                # All outgoing transfers are candidates — 0-value txs can be
-                # essential bridges (internal transfers/approvals) — but sort
-                # highest-value first so value breaks ties in push order.
+                current = current_address.lower()
+                # Split into outgoing (money out) and incoming (money in).
+                # 0-value txs can be essential bridges — keep them all.
                 outgoing = [
                     tx for tx in transactions
-                    if tx.from_address.lower() == current_address.lower()
+                    if tx.from_address.lower() == current
                     and tx.to_address
                     and tx.to_address not in ("unknown", "contract_creation")
                 ]
+                incoming = [
+                    tx for tx in transactions
+                    if tx.to_address.lower() == current
+                    and tx.from_address
+                    and tx.from_address not in ("unknown", "contract_creation")
+                ]
 
-                # OPTIMIZATION: Skip contract addresses (they consume slots but have no outgoing txs)
-                if len(outgoing) == 0 and len(transactions) > 20:
-                    logger.debug(
-                        f"Skipping {current_address} - likely a contract "
-                        f"({len(transactions)} txs but 0 outgoing)"
-                    )
-                    self._record_node(current_address, depth, node_type="contract")
-                    continue
+                if depth == 0:
+                    root_outgoing = len(outgoing)
+                    root_incoming = len(incoming)
 
-                outgoing.sort(key=lambda tx: tx.value, reverse=True)
+                logger.debug(
+                    f"Address {current_address} at depth {depth} ({direction}): "
+                    f"{len(transactions)} transactions fetched "
+                    f"({len(outgoing)} outgoing, {len(incoming)} incoming)"
+                )
 
-                # Record every outgoing transfer as a graph edge; the
-                # recipient becomes a graph node even if never expanded.
+                # Record every transaction (both directions) in the graph;
+                # counterparties become graph nodes even if never expanded.
                 for tx in outgoing:
                     self._record_edge(tx)
                     self._record_node(tx.to_address, depth + 1)
+                for tx in incoming:
+                    self._record_edge(tx)
+                    self._record_node(tx.from_address, depth + 1)
 
-                # OPTIMIZATION: Cap fan-out to prevent hub addresses from flooding the frontier
-                if len(outgoing) > MAX_FANOUT_PER_NODE:
+                # Label likely contracts (many txs, never sends) — the root
+                # is always the analyzed wallet, never a contract.
+                if depth > 0 and len(outgoing) == 0 and len(transactions) > 20:
                     logger.debug(
-                        f"Capping {current_address} fan-out from {len(outgoing)} to {MAX_FANOUT_PER_NODE}"
+                        f"Marking {current_address} as contract "
+                        f"({len(transactions)} txs, 0 outgoing)"
                     )
-                    outgoing = outgoing[:MAX_FANOUT_PER_NODE]
+                    self._record_node(current_address, depth, node_type="contract")
 
-                for tx in outgoing:
-                    recipient = tx.to_address.lower()
+                # Which direction(s) does this node continue the trace in?
+                if direction == "both":
+                    candidate_sets = [("fwd", outgoing), ("bwd", incoming)]
+                elif direction == "fwd":
+                    candidate_sets = [("fwd", outgoing)]
+                else:
+                    candidate_sets = [("bwd", incoming)]
 
-                    # Skip if already visited (prevent cycles)
-                    if recipient in visited:
-                        continue
-                    visited.add(recipient)
+                for cand_direction, candidates in candidate_sets:
+                    # Highest-value counterparties first.
+                    candidates.sort(key=lambda tx: tx.value, reverse=True)
 
-                    # Check if we found a target VASP (case-insensitive)
-                    if targets_lower and recipient in targets_lower:
-                        self._record_node(tx.to_address, depth + 1, node_type="vasp")
-                        new_path = path + [tx.to_address]
-                        existing = best_paths.get(recipient)
-                        if existing is None or tx.value > existing.total_value:
-                            best_paths[recipient] = TransactionPath(
-                                source_address=start_address,
-                                destination_address=recipient,
-                                hops=depth + 1,
-                                path=new_path,
-                                transactions=[tx],
-                                total_value=tx.value,
-                                last_transaction_time=tx.timestamp
-                            )
-                            best_hops = min(best_hops, depth + 1)
-                            logger.info(
-                                f"Found path to VASP: {start_address} -> {recipient} "
-                                f"({depth + 1} hops, {tx.value:.4f} value)"
-                            )
-                        # Do not traverse THROUGH the exchange
-                    else:
-                        # Continue traversing
-                        counter += 1
-                        heapq.heappush(
-                            heap,
-                            (depth + 1, counter, tx.to_address, path + [tx.to_address])
+                    # Cap fan-out per direction to prevent hub addresses
+                    # from flooding the frontier.
+                    if len(candidates) > MAX_FANOUT_PER_NODE:
+                        logger.debug(
+                            f"Capping {current_address} {cand_direction} fan-out "
+                            f"from {len(candidates)} to {MAX_FANOUT_PER_NODE}"
                         )
+                        candidates = candidates[:MAX_FANOUT_PER_NODE]
+
+                    for tx in candidates:
+                        if cand_direction == "fwd":
+                            counterparty_raw = tx.to_address
+                            counterparty = counterparty_raw.lower()
+                        else:
+                            counterparty_raw = tx.from_address
+                            counterparty = counterparty_raw.lower()
+
+                        # Skip if already visited (prevent cycles)
+                        if counterparty in visited:
+                            logger.debug(
+                                f"Not expanding {counterparty}: already visited"
+                            )
+                            continue
+                        visited.add(counterparty)
+
+                        # Check if we found a target VASP (case-insensitive)
+                        if targets_lower and counterparty in targets_lower:
+                            self._record_node(counterparty_raw, depth + 1, node_type="vasp")
+                            if cand_direction == "fwd":
+                                new_path = path + [counterparty_raw]
+                            else:
+                                # Money-flow order: VASP -> ... -> wallet
+                                new_path = [counterparty_raw] + path
+                            path_key = f"{cand_direction}:{counterparty}"
+                            existing = best_paths.get(path_key)
+                            if existing is None or tx.value > existing.total_value:
+                                best_paths[path_key] = TransactionPath(
+                                    source_address=start_address,
+                                    destination_address=counterparty,
+                                    hops=depth + 1,
+                                    path=new_path,
+                                    transactions=[tx],
+                                    total_value=tx.value,
+                                    last_transaction_time=tx.timestamp,
+                                    direction=(
+                                        "outgoing" if cand_direction == "fwd"
+                                        else "incoming"
+                                    )
+                                )
+                                best_hops = min(best_hops, depth + 1)
+                                logger.info(
+                                    f"Found path to VASP ({cand_direction}): "
+                                    f"{start_address} {'->' if cand_direction == 'fwd' else '<-'} "
+                                    f"{counterparty} ({depth + 1} hops, {tx.value:.4f} value)"
+                                )
+                            # Do not traverse THROUGH the exchange
+                        else:
+                            # Continue traversing in the same direction
+                            if cand_direction == "fwd":
+                                new_path = path + [counterparty_raw]
+                            else:
+                                new_path = [counterparty_raw] + path
+                            counter += 1
+                            heapq.heappush(
+                                heap,
+                                (depth + 1, counter, counterparty_raw, new_path, cand_direction)
+                            )
 
             except Exception as e:
                 logger.error(f"Error tracing from {current_address}: {e}")
@@ -307,11 +388,35 @@ class TransactionTracer:
             key=lambda p: (p.hops, -p.total_value)
         )
 
+        # Intersection diagnostic — proves whether the discovered addresses
+        # actually intersect the known VASP set (after normalization).
+        discovered = set(self.graph_nodes.keys()) | visited
+        intersection = sorted(discovered & targets_lower) if targets_lower else []
+
         logger.info(
             f"Forward trace complete: {len(paths_found)} unique VASP paths found, "
             f"{transactions_fetched} transactions fetched, "
-            f"{len(visited)} addresses visited, {expanded} expanded"
+            f"{len(visited)} addresses visited, {expanded} expanded "
+            f"(root: {root_outgoing} outgoing / {root_incoming} incoming)"
         )
+        logger.info(
+            f"VASP intersection diagnostic: discovered_addresses={len(discovered)} "
+            f"known_vasp_addresses={len(targets_lower) if targets_lower else 0} "
+            f"normalized_intersection={len(intersection)}"
+            + (f" matches={intersection}" if intersection else "")
+        )
+
+        self.last_trace_stats = {
+            "transactions_fetched": transactions_fetched,
+            "addresses_visited": len(visited),
+            "addresses_expanded": expanded,
+            "root_outgoing": root_outgoing,
+            "root_incoming": root_incoming,
+            "known_vasp_addresses": len(targets_lower) if targets_lower else 0,
+            "discovered_addresses": len(discovered),
+            "vasp_intersection": intersection,
+            "paths_found": len(paths_found),
+        }
 
         return paths_found
 

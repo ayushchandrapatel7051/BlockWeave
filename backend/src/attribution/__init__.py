@@ -162,11 +162,37 @@ class AttributionService:
                 elif tracer.budget_exceeded:
                     termination_reason = "budget_exceeded"
 
-                message = "No clear path to known VASPs found"
-                if termination_reason == "deadline_exceeded":
+                stats = tracer.last_trace_stats or {}
+                fetched = stats.get("transactions_fetched", 0)
+                root_in = stats.get("root_incoming", 0)
+                root_out = stats.get("root_outgoing", 0)
+
+                if fetched == 0:
+                    # Provider returned a legitimate empty history — verified
+                    # by the client (API errors raise instead of returning []).
+                    message = (
+                        "No on-chain transactions found for this wallet "
+                        "(provider returned no normal or token transfers). "
+                        "Nothing to trace."
+                    )
+                elif root_out == 0 and root_in > 0:
+                    message = (
+                        f"This wallet has {fetched} transactions but has never sent "
+                        f"funds ({root_in} incoming). None of its "
+                        f"{stats.get('discovered_addresses', 0)} direct counterparties "
+                        f"match a known VASP."
+                    )
+                elif termination_reason == "deadline_exceeded":
                     message = "Analysis stopped due to time limit (300s). The wallet may connect to exchanges beyond the explored depth."
                 elif termination_reason == "budget_exceeded":
                     message = "Analysis stopped due to address budget limit. The wallet may connect to exchanges beyond the explored addresses."
+                else:
+                    message = (
+                        f"No path to a known VASP found among the "
+                        f"{stats.get('discovered_addresses', 0)} discovered addresses "
+                        f"({stats.get('known_vasp_addresses', 0)} known VASP addresses "
+                        f"loaded, {len(stats.get('vasp_intersection', []))} matched)."
+                    )
 
                 logger.info(f"No paths to VASPs found for {wallet_address} (reason: {termination_reason})")
 
@@ -178,6 +204,7 @@ class AttributionService:
                     "status": "no_attribution",
                     "message": message,
                     "termination_reason": termination_reason,
+                    "diagnostics": stats,
                     "wallet_address": wallet_address,
                     "chain": chain,
                     "wallet_info": self._format_wallet_info(wallet_info),
@@ -210,7 +237,8 @@ class AttributionService:
 
                 graph = self._build_graph(
                     tracer, wallet_address, chain,
-                    attribution_path=best_attribution.path.path if best_attribution.path else None
+                    attribution_path=best_attribution.path.path if best_attribution.path else None,
+                    attribution_direction=best_attribution.path.direction if best_attribution.path else None,
                 )
 
                 result = self._build_result(
@@ -263,7 +291,8 @@ class AttributionService:
         tracer: TransactionTracer,
         wallet_address: str,
         chain: str,
-        attribution_path: Optional[List[str]] = None
+        attribution_path: Optional[List[str]] = None,
+        attribution_direction: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Build the complete transaction graph from what the tracer explored.
@@ -280,6 +309,8 @@ class AttributionService:
 
         path_lower = [a.lower() for a in attribution_path] if attribution_path else []
         path_set = set(path_lower)
+        # Consecutive path pairs in money-flow order match the recorded
+        # edge direction (from -> to) for both outgoing and incoming paths.
         path_pairs = {
             (path_lower[i], path_lower[i + 1]) for i in range(len(path_lower) - 1)
         }
@@ -343,6 +374,7 @@ class AttributionService:
             "nodes": nodes,
             "edges": edges,
             "attribution_path": path_lower,
+            "attribution_direction": attribution_direction,
             "node_count": len(nodes),
             "edge_count": len(edges),
         }
@@ -382,6 +414,7 @@ class AttributionService:
                 "confidence_score": round(attribution.confidence_score, 2),
                 "confidence_level": attribution.confidence_level,
                 "hops": attribution.path.hops if attribution.path else 0,
+                "direction": attribution.path.direction if attribution.path else "outgoing",
                 "path": attribution.path.path if attribution.path else [wallet_address],
                 "deposit_address": attribution.path.destination_address if attribution.path else wallet_address,
                 "total_value_traced": round(attribution.path.total_value, 8) if attribution.path else 0.0,

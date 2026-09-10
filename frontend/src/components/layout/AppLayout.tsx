@@ -111,8 +111,12 @@ function Rail() {
 }
 
 function StatusBar() {
-  const [now, setNow] = useState(new Date());
+  // Time is client-only: `new Date()` during SSR renders the server clock,
+  // which never matches the first client render (hydration mismatch).
+  // Render a stable placeholder until the effect sets the real time.
+  const [now, setNow] = useState<Date | null>(null);
   useEffect(() => {
+    setNow(new Date());
     const id = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(id);
   }, []);
@@ -128,7 +132,9 @@ function StatusBar() {
         <span>SAHYOG sync 2s</span>
         <span>OFAC 2m ago</span>
         <span>LATENCY 42ms</span>
-        <span>{now.toISOString().replace('T', ' ').slice(0, 19)} UTC</span>
+        <span>
+          {now ? `${now.toISOString().replace('T', ' ').slice(0, 19)} UTC` : '— --:--:-- UTC'}
+        </span>
       </div>
     </footer>
   );
