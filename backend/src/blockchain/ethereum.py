@@ -163,7 +163,8 @@ class EthereumAPI(BlockchainAPI):
                         block_number=int(tx_data['blockNumber']),
                         fee=fee_eth,
                         confirmations=int(tx_data.get('confirmations', '0')),
-                        status=status
+                        status=status,
+                        asset="ETH"
                     )
                     transactions.append(transaction)
 
@@ -284,7 +285,8 @@ class EthereumAPI(BlockchainAPI):
                         block_number=int(tx_data['blockNumber']),
                         fee=0.0,  # ERC-20 transfers don't have separate fees
                         confirmations=int(tx_data.get('confirmations', '0')),
-                        status="success"
+                        status="success",
+                        asset=tx_data.get('tokenSymbol') or "ERC20"
                     )
                     transactions.append(transaction)
 

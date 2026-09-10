@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Bell, CircleHelp, Download, Network, Search, Share2, TriangleAlert, RotateCw, Activity } from 'lucide-react';
-import type { GraphNode, GraphEdge, GraphLayout } from '@/components/graph/GraphCanvas';
+import type { GraphNode, GraphEdge, GraphLayout, GraphNodeData } from '@/components/graph/GraphCanvas';
 import RightPanel from '@/components/panels/RightPanel';
 import apiClient from '@/lib/api';
 import dynamic from 'next/dynamic';
@@ -12,6 +12,37 @@ const GraphCanvas = dynamic(() => import('@/components/graph/GraphCanvas'), {
   loading: () => <div className="empty-state">Loading network renderer...</div>,
 });
 
+interface BackendGraphNode {
+  id: string;
+  address: string;
+  type: 'root' | 'wallet' | 'contract' | 'vasp' | string;
+  depth: number;
+  vasp_name?: string | null;
+  vasp_type?: string | null;
+  on_attribution_path?: boolean;
+}
+interface BackendGraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  tx_hash: string;
+  value: number;
+  timestamp?: string | null;
+  block_number?: number;
+  fee?: number;
+  status?: string;
+  asset?: string;
+  on_attribution_path?: boolean;
+}
+interface AnalysisGraph {
+  root?: string;
+  nodes?: BackendGraphNode[];
+  edges?: BackendGraphEdge[];
+  attribution_path?: string[];
+  node_count?: number;
+  edge_count?: number;
+}
+
 interface AnalysisResult {
   status: string;
   analysis_id?: string;
@@ -19,6 +50,7 @@ interface AnalysisResult {
   chain: string;
   error?: string;
   wallet_info?: { address?: string; balance?: number; tx_count?: number; first_seen?: string; last_active?: string };
+  graph?: AnalysisGraph | null;
   attribution?: {
     vasp_name: string; vasp_type: string; confidence_score: number;
     confidence_level: string; hops: number; path: string[];
@@ -33,7 +65,59 @@ interface AnalysisResult {
 const TRACE_STAGES = ['Validating address', 'Fetching transaction history', 'Tracing transaction paths', 'Identifying VASPs', 'Calculating confidence', 'Assessing risk'];
 const trunc = (addr: string) => (addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr);
 
+// Depth-ring layout around the (300, 220) origin used by GraphCanvas's
+// force projection. Golden-angle spacing keeps large fan-outs readable.
+function ringPosition(depth: number, index: number): { x: number; y: number } {
+  const radiusPx = 55 * Math.min(0.9 + depth * 0.7, 4.4);
+  const angle = index * 2.399963 + depth * 1.1;
+  return { x: 300 + Math.cos(angle) * radiusPx, y: 220 + Math.sin(angle) * radiusPx };
+}
+
+// Build the graph from the backend's full transaction graph
+// (nodes/edges traced from the blockchain), not just the attribution path.
 function buildGraph(result: AnalysisResult): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  const backendGraph = result.graph;
+  const backendNodes = backendGraph?.nodes ?? [];
+  if (backendNodes.length > 0) {
+    const risk = result.risk_assessment?.risk_score ?? 0;
+    const confidence = result.attribution ? Math.round(result.attribution.confidence_score) : undefined;
+    const counters = new Map<number, number>();
+
+    const nodes: GraphNode[] = backendNodes.map(node => {
+      const i = counters.get(node.depth) ?? 0;
+      counters.set(node.depth, i + 1);
+      const isRoot = node.type === 'root';
+      const isVasp = node.type === 'vasp' && Boolean(node.vasp_name);
+      const type: GraphNodeData['type'] = isRoot ? 'suspect' : isVasp ? 'vasp' : 'intermediary';
+      return {
+        id: node.id,
+        position: ringPosition(node.depth, i),
+        data: {
+          address: node.address,
+          type,
+          label: isVasp ? node.vasp_name! : trunc(node.address),
+          risk: isRoot ? risk : Math.max(0, risk - node.depth * 10),
+          confidence: isVasp ? confidence : undefined,
+          balance: isRoot ? result.wallet_info?.balance : undefined,
+        },
+      };
+    });
+
+    const nodeIds = new Set(nodes.map(n => n.id));
+    const edges: GraphEdge[] = (backendGraph?.edges ?? [])
+      .filter(edge => nodeIds.has(edge.source) && nodeIds.has(edge.target))
+      .map(edge => ({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        color: edge.on_attribution_path ? '#57c78a' : edge.source === result.wallet_address?.toLowerCase() ? '#f5a524' : '#4e5966',
+      }));
+
+    return { nodes, edges };
+  }
+
+  // Fallback for analyses stored before the full graph was persisted:
+  // derive a minimal graph from the attribution path alone.
   const wallet = result.wallet_address;
   const risk = result.risk_assessment?.risk_score ?? 0;
   const path = result.attribution?.path?.length ? result.attribution.path : [wallet];
@@ -193,6 +277,11 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
                 <span className="mono" style={{ color: 'var(--ink-3)', textTransform: 'none', letterSpacing: 0 }}>
                   {result ? trunc(displayWallet) : '—'}
                 </span>
+                {phase === 'ready' && graph && (
+                  <span className="mono" style={{ color: 'var(--ink-3)', textTransform: 'none', letterSpacing: 0 }}>
+                    · {graph.nodes.length} nodes · {graph.edges.length} txs
+                  </span>
+                )}
                 {vaspName && (
                   <span className="mono" style={{ color: 'var(--good)', textTransform: 'none', letterSpacing: 0 }}>
                     → {vaspName} · {result!.attribution!.hops} hop{result!.attribution!.hops === 1 ? '' : 's'} · {Math.round(result!.attribution!.confidence_score)}%

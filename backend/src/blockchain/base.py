@@ -19,6 +19,7 @@ class Transaction:
     fee: float
     confirmations: int
     status: str  # success, failed, pending
+    asset: Optional[str] = None  # e.g. "ETH" or an ERC-20 token symbol
 
 
 @dataclass

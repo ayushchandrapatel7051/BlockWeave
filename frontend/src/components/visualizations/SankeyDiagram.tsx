@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useEffect, useState } from 'react';
-import { TrendingRight, Download, Maximize2, Filter } from 'lucide-react';
+import { MoveRight as TrendingRight, Download, Maximize2, Filter } from 'lucide-react';
 
 type SankeyNode = {
   id: string;

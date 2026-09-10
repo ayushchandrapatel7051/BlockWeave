@@ -1,7 +1,7 @@
 """
 Main attribution service that orchestrates wallet analysis and VASP attribution.
 """
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from datetime import datetime
 from sqlalchemy.orm import Session
 
@@ -10,6 +10,7 @@ from src.attribution.vasp_matcher import VASPMatcher, VASPMatch
 from src.attribution.scoring import ConfidenceScorer, AttributionResult
 from src.blockchain import BlockchainFactory
 from src.blockchain.base import WalletInfo
+from src.graph.store import get_graph_store
 from src.utils.logger import logger
 from src.utils.config import settings
 
@@ -79,12 +80,29 @@ class AttributionService:
                     wallet_age_days=self._calculate_wallet_age(wallet_info)
                 )
 
+                graph = {
+                    "root": wallet_address,
+                    "nodes": [{
+                        "id": wallet_address.lower(),
+                        "address": wallet_address,
+                        "type": "root",
+                        "depth": 0,
+                        "vasp_name": direct_match.vasp_name,
+                        "on_attribution_path": True,
+                    }],
+                    "edges": [],
+                    "attribution_path": [wallet_address],
+                    "node_count": 1,
+                    "edge_count": 0,
+                }
+
                 result = self._build_result(
                     wallet_address=wallet_address,
                     chain=chain,
                     wallet_info=wallet_info,
                     attribution=attribution,
-                    analysis_time=(datetime.utcnow() - start_time).total_seconds()
+                    analysis_time=(datetime.utcnow() - start_time).total_seconds(),
+                    graph=graph,
                 )
 
                 logger.info(
@@ -104,12 +122,26 @@ class AttributionService:
 
             if not known_vasps:
                 logger.warning(f"No known VASP addresses in database for {chain}")
+                # No VASP targets — still trace so the transaction graph is
+                # built. The graph must not depend on finding a VASP.
+                paths = await tracer.trace_forward(
+                    wallet_address,
+                    target_addresses=None,
+                    max_depth=max_depth,
+                    max_addresses=150,
+                    max_paths=5,
+                    deadline_seconds=180.0
+                )
+                graph = self._build_graph(tracer, wallet_address, chain, attribution_path=None)
+
                 return {
                     "status": "no_vasps",
                     "message": "No VASP addresses in database for this blockchain",
                     "wallet_address": wallet_address,
                     "chain": chain,
-                    "wallet_info": self._format_wallet_info(wallet_info)
+                    "wallet_info": self._format_wallet_info(wallet_info),
+                    "graph": graph,
+                    "analysis_time": (datetime.utcnow() - start_time).total_seconds()
                 }
 
             # Trace forward to find paths to VASPs
@@ -138,6 +170,10 @@ class AttributionService:
 
                 logger.info(f"No paths to VASPs found for {wallet_address} (reason: {termination_reason})")
 
+                # The explored graph is still returned — visualization does
+                # not depend on a VASP being found.
+                graph = self._build_graph(tracer, wallet_address, chain, attribution_path=None)
+
                 return {
                     "status": "no_attribution",
                     "message": message,
@@ -145,6 +181,7 @@ class AttributionService:
                     "wallet_address": wallet_address,
                     "chain": chain,
                     "wallet_info": self._format_wallet_info(wallet_info),
+                    "graph": graph,
                     "analysis_time": (datetime.utcnow() - start_time).total_seconds()
                 }
 
@@ -171,12 +208,18 @@ class AttributionService:
                 # Get best attribution
                 best_attribution = self.scorer.compare_attributions(all_attributions)
 
+                graph = self._build_graph(
+                    tracer, wallet_address, chain,
+                    attribution_path=best_attribution.path.path if best_attribution.path else None
+                )
+
                 result = self._build_result(
                     wallet_address=wallet_address,
                     chain=chain,
                     wallet_info=wallet_info,
                     attribution=best_attribution,
                     analysis_time=(datetime.utcnow() - start_time).total_seconds(),
+                    graph=graph,
                     alternative_matches=[
                         {
                             "vasp_name": attr.vasp_match.vasp_name,
@@ -195,12 +238,14 @@ class AttributionService:
 
                 return result
             else:
+                graph = self._build_graph(tracer, wallet_address, chain, attribution_path=None)
                 return {
                     "status": "no_attribution",
                     "message": "Paths found but no VASP matches",
                     "wallet_address": wallet_address,
                     "chain": chain,
                     "wallet_info": self._format_wallet_info(wallet_info),
+                    "graph": graph,
                     "analysis_time": (datetime.utcnow() - start_time).total_seconds()
                 }
 
@@ -213,6 +258,107 @@ class AttributionService:
                 "chain": chain
             }
 
+    def _build_graph(
+        self,
+        tracer: TransactionTracer,
+        wallet_address: str,
+        chain: str,
+        attribution_path: Optional[List[str]] = None
+    ) -> Dict[str, Any]:
+        """
+        Build the complete transaction graph from what the tracer explored.
+
+        The graph is retained regardless of whether a VASP was found. If an
+        attribution path exists it is marked on the matching nodes/edges (for
+        highlighting) but never replaces the graph itself.
+
+        Also persists the graph to Neo4j (best-effort, additive MERGEs only).
+        """
+        collected = tracer.get_collected_graph()
+        raw_nodes = collected["nodes"]
+        raw_edges = collected["edges"]
+
+        path_lower = [a.lower() for a in attribution_path] if attribution_path else []
+        path_set = set(path_lower)
+        path_pairs = {
+            (path_lower[i], path_lower[i + 1]) for i in range(len(path_lower) - 1)
+        }
+
+        # Classify nodes against the VASP database (single batched query)
+        addresses = [n["address"] for n in raw_nodes]
+        vasp_matches: Dict[str, VASPMatch] = {}
+        if addresses:
+            try:
+                vasp_matches = self.vasp_matcher.find_vasp_matches_batch(addresses, chain) or {}
+            except Exception as e:
+                logger.warning(f"Batch VASP matching failed: {e}")
+
+        nodes: List[Dict[str, Any]] = []
+        for node in raw_nodes:
+            address = node["address"]
+            key = address.lower()
+            match = vasp_matches.get(key) or vasp_matches.get(address)
+            node_type = "vasp" if match else node.get("type", "wallet")
+            nodes.append({
+                "id": key,
+                "address": address,
+                "type": node_type,
+                "depth": node.get("depth", 1),
+                "vasp_name": match.vasp_name if match else None,
+                "vasp_type": match.vasp_type if match else None,
+                "on_attribution_path": key in path_set,
+            })
+
+        edges: List[Dict[str, Any]] = []
+        for edge in raw_edges:
+            on_path = (edge["source"], edge["target"]) in path_pairs
+            edges.append({
+                "id": f"{edge['tx_hash']}:{edge['source']}:{edge['target']}",
+                "source": edge["source"],
+                "target": edge["target"],
+                "tx_hash": edge["tx_hash"],
+                "value": edge["value"],
+                "timestamp": edge["timestamp"],
+                "block_number": edge["block_number"],
+                "fee": edge["fee"],
+                "status": edge["status"],
+                "asset": edge["asset"],
+                "on_attribution_path": on_path,
+            })
+
+        # Guarantee the root wallet is present even if nothing was expanded
+        if not any(n["type"] == "root" for n in nodes):
+            nodes.insert(0, {
+                "id": wallet_address.lower(),
+                "address": wallet_address,
+                "type": "root",
+                "depth": 0,
+                "vasp_name": None,
+                "vasp_type": None,
+                "on_attribution_path": True,
+            })
+
+        graph = {
+            "root": wallet_address,
+            "nodes": nodes,
+            "edges": edges,
+            "attribution_path": path_lower,
+            "node_count": len(nodes),
+            "edge_count": len(edges),
+        }
+
+        # Persist to Neo4j — additive only, never destructive
+        try:
+            get_graph_store().save_graph(wallet_address, chain, graph)
+        except Exception as e:
+            logger.warning(f"Neo4j graph persistence failed (non-fatal): {e}")
+
+        logger.info(
+            f"Graph built for {wallet_address}: {len(nodes)} nodes, "
+            f"{len(edges)} edges, attribution_path={len(path_lower)} nodes"
+        )
+        return graph
+
     def _build_result(
         self,
         wallet_address: str,
@@ -220,6 +366,7 @@ class AttributionService:
         wallet_info: WalletInfo,
         attribution: AttributionResult,
         analysis_time: float,
+        graph: Optional[Dict[str, Any]] = None,
         alternative_matches: Optional[list] = None
     ) -> Dict[str, Any]:
         """Build formatted result dictionary."""
@@ -238,6 +385,21 @@ class AttributionService:
                 "path": attribution.path.path if attribution.path else [wallet_address],
                 "deposit_address": attribution.path.destination_address if attribution.path else wallet_address,
                 "total_value_traced": round(attribution.path.total_value, 8) if attribution.path else 0.0,
+            },
+            "graph": graph or {
+                "root": wallet_address,
+                "nodes": [{
+                    "id": wallet_address.lower(),
+                    "address": wallet_address,
+                    "type": "root",
+                    "depth": 0,
+                    "vasp_name": None,
+                    "on_attribution_path": True,
+                }],
+                "edges": [],
+                "attribution_path": [],
+                "node_count": 1,
+                "edge_count": 0,
             },
             "confidence_factors": attribution.factors,
             "analysis_time": round(analysis_time, 2),

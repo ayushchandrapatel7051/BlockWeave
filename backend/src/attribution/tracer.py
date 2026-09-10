@@ -52,6 +52,54 @@ class TransactionTracer:
         self.deadline_exceeded = False
         self.budget_exceeded = False
 
+        # Full transaction graph explored during tracing.
+        # Nodes/edges are retained regardless of whether a VASP is found,
+        # so the graph can be visualized independently of attribution.
+        self.graph_nodes: Dict[str, Dict[str, Any]] = {}
+        self.graph_edges: Dict[str, Dict[str, Any]] = {}
+
+    def _record_node(self, address: str, depth: int, node_type: str = "wallet") -> None:
+        """Record a node in the explored graph (keeps the shallowest depth)."""
+        key = address.lower()
+        existing = self.graph_nodes.get(key)
+        if existing is None:
+            self.graph_nodes[key] = {
+                "address": address,
+                "depth": depth,
+                "type": node_type,
+            }
+            return
+        if depth < existing["depth"]:
+            existing["depth"] = depth
+        # Type precedence: root > vasp > contract > wallet
+        precedence = {"root": 3, "vasp": 2, "contract": 1, "wallet": 0}
+        if precedence.get(node_type, 0) > precedence.get(existing["type"], 0):
+            existing["type"] = node_type
+
+    def _record_edge(self, tx: Transaction) -> None:
+        """Record a transaction edge in the explored graph."""
+        if not tx.to_address or tx.to_address in ("unknown", "contract_creation"):
+            return
+        key = f"{tx.tx_hash}:{tx.from_address.lower()}:{tx.to_address.lower()}"
+        self.graph_edges[key] = {
+            "tx_hash": tx.tx_hash,
+            "source": tx.from_address.lower(),
+            "target": tx.to_address.lower(),
+            "value": tx.value,
+            "timestamp": tx.timestamp.isoformat() if tx.timestamp else None,
+            "block_number": tx.block_number,
+            "fee": tx.fee,
+            "status": tx.status,
+            "asset": tx.asset or ("ETH" if self.chain == "ethereum" else self.chain),
+        }
+
+    def get_collected_graph(self) -> Dict[str, Any]:
+        """Return the graph explored by the last trace as a serializable dict."""
+        return {
+            "nodes": list(self.graph_nodes.values()),
+            "edges": list(self.graph_edges.values()),
+        }
+
     async def trace_forward(
         self,
         start_address: str,
@@ -90,6 +138,11 @@ class TransactionTracer:
         # Reset termination flags
         self.deadline_exceeded = False
         self.budget_exceeded = False
+
+        # Reset the explored graph and register the root wallet
+        self.graph_nodes = {}
+        self.graph_edges = {}
+        self._record_node(start_address, 0, node_type="root")
 
         logger.info(
             f"Starting forward trace from {start_address} "
@@ -189,9 +242,16 @@ class TransactionTracer:
                         f"Skipping {current_address} - likely a contract "
                         f"({len(transactions)} txs but 0 outgoing)"
                     )
+                    self._record_node(current_address, depth, node_type="contract")
                     continue
 
                 outgoing.sort(key=lambda tx: tx.value, reverse=True)
+
+                # Record every outgoing transfer as a graph edge; the
+                # recipient becomes a graph node even if never expanded.
+                for tx in outgoing:
+                    self._record_edge(tx)
+                    self._record_node(tx.to_address, depth + 1)
 
                 # OPTIMIZATION: Cap fan-out to prevent hub addresses from flooding the frontier
                 if len(outgoing) > MAX_FANOUT_PER_NODE:
@@ -210,6 +270,7 @@ class TransactionTracer:
 
                     # Check if we found a target VASP (case-insensitive)
                     if targets_lower and recipient in targets_lower:
+                        self._record_node(tx.to_address, depth + 1, node_type="vasp")
                         new_path = path + [tx.to_address]
                         existing = best_paths.get(recipient)
                         if existing is None or tx.value > existing.total_value:

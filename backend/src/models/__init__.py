@@ -76,6 +76,10 @@ class Analysis(Base):
     risk_level = Column(String(20), nullable=True)  # low, medium, high, critical
     risk_factors = Column(JSON, nullable=True)
 
+    # Transaction graph (nodes/edges explored during the trace), stored
+    # separately from the attribution path: {root, nodes, edges, attribution_path}
+    graph_data = Column(JSON, nullable=True)
+
     # Wallet Metadata
     wallet_balance = Column(DECIMAL(20, 8), nullable=True)
     tx_count = Column(Integer, nullable=True)

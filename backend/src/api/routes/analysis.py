@@ -91,6 +91,7 @@ async def run_analysis_task(
             analysis.hops = attribution.get("hops")
             analysis.transaction_path = attribution.get("path")
             analysis.deposit_address = attribution.get("deposit_address")
+            analysis.graph_data = result.get("graph")
             analysis.wallet_balance = wallet_info.get("balance")
             analysis.tx_count = wallet_info.get("tx_count")
             analysis.risk_score = risk.get("risk_score")
@@ -99,9 +100,11 @@ async def run_analysis_task(
             analysis.completed_at = datetime.utcnow()
             logger.info(f"Analysis {analysis_id} completed: {attribution.get('vasp_name')}")
         elif status in ("no_attribution", "no_vasps"):
-            # Legitimate "nothing found" — not an error
+            # Legitimate "nothing found" — not an error. The explored
+            # transaction graph is still persisted and returned.
             risk = result.get("risk_assessment") or {}
             analysis.status = "completed"
+            analysis.graph_data = result.get("graph")
             analysis.wallet_balance = wallet_info.get("balance")
             analysis.tx_count = wallet_info.get("tx_count")
             analysis.risk_score = risk.get("risk_score")
@@ -243,6 +246,17 @@ async def get_analysis_result(
                 "error": analysis.error_message or "Analysis failed"
             }
 
+        # Transaction graph. Served from the persisted graph_data; for
+        # analyses stored before graph_data existed, fall back to the
+        # Neo4j graph database (best-effort).
+        graph = analysis.graph_data
+        if not graph:
+            try:
+                from src.graph.store import get_graph_store
+                graph = get_graph_store().get_graph(analysis.wallet_address, analysis.chain)
+            except Exception as graph_err:
+                logger.warning(f"Neo4j graph fallback failed for {analysis_id}: {graph_err}")
+
         return {
             "status": analysis.status,
             "analysis_id": analysis_id,
@@ -256,6 +270,7 @@ async def get_analysis_result(
                 "first_seen": analysis.first_seen.isoformat() if analysis.first_seen else None,
                 "last_active": analysis.last_active.isoformat() if analysis.last_active else None,
             },
+            "graph": graph,
             "attribution": {
                 "vasp_name": analysis.vasp_name,
                 "vasp_type": analysis.vasp_type,
