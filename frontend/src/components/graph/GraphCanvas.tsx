@@ -25,8 +25,8 @@ interface Props {
 }
 
 const COLORS: Record<string, string> = {
-  suspect: '#f5a524', target: '#f5a524', vasp: '#6ba3ff',
-  mixer: '#ef4c4c', intermediary: '#7a8794', unknown: '#4e5966',
+  suspect: '#ffaa00', target: '#ffaa00', vasp: '#22d38a',
+  mixer: '#ff4050', intermediary: '#ffb020', unknown: '#ffb020',
 };
 const NODE_WIDTH: Record<string, number> = {
   suspect: 1.32, target: 1.32, vasp: 1.32, mixer: 1.12, intermediary: 1.02, unknown: 1.02,
@@ -54,7 +54,7 @@ function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: n
   ctx.arcTo(x + w, y, x + w, y + h, r);
   ctx.arcTo(x + w, y + h, x, y + h, r);
   ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
+  ctx.arcTo(x, y + w, y, r);
   ctx.closePath();
 }
 
@@ -72,38 +72,123 @@ function makeTexture(draw: (ctx: CanvasRenderingContext2D) => void, w = 256, h =
 function drawShape(ctx: CanvasRenderingContext2D, type: string, active: boolean) {
   const cx = 128, cy = 128;
   const color = COLORS[type] ?? COLORS.unknown;
-  const glowAlpha = active ? 0.5 : type === 'suspect' || type === 'mixer' ? 0.22 : 0.1;
-  const glowRadius = type === 'suspect' ? 118 : 88;
-  const glow = ctx.createRadialGradient(cx, cy, 8, cx, cy, glowRadius);
+  const glowAlpha = active ? 0.65 : type === 'suspect' || type === 'mixer' ? 0.42 : 0.32;
+  const glowRadius = type === 'suspect' ? 124 : 105;
+
+  // Atmospheric diffused outer aura
+  const glow = ctx.createRadialGradient(cx, cy, 16, cx, cy, glowRadius);
   glow.addColorStop(0, hexA(color, glowAlpha));
+  glow.addColorStop(0.35, hexA(color, glowAlpha * 0.45));
+  glow.addColorStop(0.7, hexA(color, glowAlpha * 0.12));
   glow.addColorStop(1, hexA(color, 0));
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, 256, 256);
 
-  ctx.lineWidth = active ? 8 : 5;
-  ctx.strokeStyle = color;
-  ctx.fillStyle = '#0a0d10';
+  // Ethereal Translucent Luminous Nebula Body
+  const sphereRadius = type === 'suspect' ? 52 : 46;
+  const sphereGrad = ctx.createRadialGradient(
+    cx - sphereRadius * 0.32,
+    cy - sphereRadius * 0.32,
+    sphereRadius * 0.05,
+    cx,
+    cy,
+    sphereRadius
+  );
+  sphereGrad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+  sphereGrad.addColorStop(0.18, hexA(color, 0.85));
+  sphereGrad.addColorStop(0.5, hexA(color, 0.55));
+  sphereGrad.addColorStop(0.82, hexA(color, 0.25));
+  sphereGrad.addColorStop(1.0, hexA(color, 0.08));
 
-  if (type === 'suspect' || type === 'target') {
-    ctx.fillStyle = color;
-    ctx.beginPath(); ctx.arc(cx, cy, 46, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#0a0d10';
-    ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
-  } else if (type === 'vasp') {
-    roundRectPath(ctx, cx - 34, cy - 34, 68, 68, 14);
-    ctx.fill(); ctx.stroke();
-    ctx.fillStyle = color;
-    ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.fill();
-  } else if (type === 'mixer') {
+  ctx.fillStyle = sphereGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, sphereRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Inner Frosted Core
+  const innerCore = ctx.createRadialGradient(cx, cy, 0, cx, cy, sphereRadius * 0.75);
+  innerCore.addColorStop(0, 'rgba(255, 255, 255, 0.35)');
+  innerCore.addColorStop(0.5, hexA(color, 0.22));
+  innerCore.addColorStop(1, hexA(color, 0.0));
+  ctx.fillStyle = innerCore;
+  ctx.beginPath();
+  ctx.arc(cx, cy, sphereRadius * 0.75, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Soft Rim
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Selection ring / suspect halo
+  if (active || type === 'suspect') {
+    ctx.strokeStyle = active ? '#ffffff' : hexA(color, 0.9);
+    ctx.lineWidth = active ? 4 : 2.5;
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 38); ctx.lineTo(cx + 38, cy); ctx.lineTo(cx, cy + 38); ctx.lineTo(cx - 38, cy);
-    ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = color;
-    ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.arc(cx, cy, sphereRadius + (active ? 7 : 5), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Draw inner vector icons
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2.0;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (type === 'vasp') {
+    // Bank icon
+    ctx.beginPath();
+    ctx.moveTo(cx - 16, cy - 4);
+    ctx.lineTo(cx, cy - 18);
+    ctx.lineTo(cx + 16, cy - 4);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillRect(cx - 17, cy - 3, 34, 3);
+    ctx.fillRect(cx - 18, cy + 12, 36, 4);
+
+    [-12, -2, 8].forEach(colX => {
+      ctx.fillRect(cx + colX, cy + 1, 4, 10);
+    });
+  } else if (type === 'mixer') {
+    // Swirl icon
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      const startAngle = (i * 2 * Math.PI) / 3;
+      for (let t = 0; t <= 1; t += 0.1) {
+        const r = 16 * (0.2 + 0.65 * t);
+        const angle = startAngle + t * Math.PI * 1.25;
+        const px = cx + r * Math.cos(angle);
+        const py = cy + r * Math.sin(angle);
+        if (t === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
   } else {
-    ctx.beginPath(); ctx.arc(cx, cy, 27, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = color;
-    ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
+    // Wallet icon
+    const w = 24;
+    const h = 17;
+    ctx.beginPath();
+    roundRectPath(ctx, cx - w / 2, cy - h / 2, w, h, 3);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(cx - w / 2, cy - 3);
+    ctx.lineTo(cx + 1, cy - 3);
+    ctx.stroke();
+
+    ctx.beginPath();
+    roundRectPath(ctx, cx + w / 2 - 8, cy - 4, 8, 8, 2);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx + w / 2 - 4, cy, 1.4, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
   }
 }
 

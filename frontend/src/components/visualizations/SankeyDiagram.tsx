@@ -202,7 +202,7 @@ export default function SankeyDiagram() {
 
       // Draw label
       ctx.fillStyle = '#e6ebf1';
-      ctx.font = '12px sans-serif';
+      ctx.font = '20px sans-serif';
       ctx.textAlign = node.type === 'source' ? 'right' : 'left';
       const labelX = node.type === 'source' ? pos.x - 10 : pos.x + nodeWidth + 10;
       ctx.fillText(node.name, labelX, pos.y + 4);
