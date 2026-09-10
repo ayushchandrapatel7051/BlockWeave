@@ -8,6 +8,15 @@ from sqlalchemy.orm import Session
 
 from src.models import SanctionedAddress
 from src.blockchain.base import Transaction
+from src.risk.features import (
+    EVIDENCE_BEHAVIORAL,
+    EVIDENCE_HIGH,
+    EVIDENCE_LIMITED,
+    GraphFeatures,
+)
+from src.risk.intelligence import SanctionIntelligence
+from src.risk.ml_scoring import MLAnomalyDetector
+from src.utils.config import settings
 from src.utils.logger import logger
 
 
@@ -21,6 +30,15 @@ class RiskScorer:
     HIGH_THRESHOLD = 60
     MEDIUM_THRESHOLD = 40
 
+    # Behavioral anomaly score (0..100) at/above which the ML result is
+    # treated as a notable behavioral signal contributing to the final score.
+    ML_ANOMALY_THRESHOLD = 65.0
+    # Absolute ceiling on how much the behavioral model can add to the final
+    # score. Behavioral anomaly is a bounded *investigative signal* — on its
+    # own it can never lift a wallet out of the low band, and it never
+    # overrides deterministic intelligence (e.g. a sanctions match).
+    ML_MAX_CONTRIBUTION = 25
+
     # Known mixer/tumbler patterns
     KNOWN_MIXERS = {
         "bitcoin": ["mixer", "blender", "tumbler", "wasabi", "samourai"],
@@ -28,40 +46,73 @@ class RiskScorer:
         "tron": []
     }
 
-    def __init__(self, db: Session):
+    def __init__(
+        self,
+        db: Session,
+        anomaly_detector: Optional[MLAnomalyDetector] = None,
+    ):
         """
         Initialize risk scorer.
 
         Args:
             db: Database session
+            anomaly_detector: Optional pre-built behavioral anomaly detector.
+                When omitted and ML is enabled in config, one is lazily
+                created (which attempts to load a persisted model). The
+                scorer works fine when no model is available — behavioral
+                scoring is simply skipped.
         """
         self.db = db
         self._sanctioned_cache: Dict[str, Set[str]] = {}
+        self.intelligence = SanctionIntelligence(db)
+
+        self._anomaly_detector = anomaly_detector
+        if self._anomaly_detector is None and settings.ML_RISK_ENABLED:
+            try:
+                self._anomaly_detector = MLAnomalyDetector()
+            except Exception as exc:  # pragma: no cover - defensive
+                logger.warning(f"Could not initialize anomaly detector: {exc}")
+                self._anomaly_detector = None
 
     def calculate_risk_score(
         self,
         wallet_address: str,
         chain: str,
         transactions: Optional[List[Transaction]] = None,
-        connected_addresses: Optional[List[str]] = None
+        connected_addresses: Optional[List[str]] = None,
+        graph_features: Optional[GraphFeatures] = None,
     ) -> Dict[str, Any]:
         """
         Calculate comprehensive risk score for a wallet.
+
+        Combines three conceptually separate signals:
+          * Rule-based heuristics (mixer keywords, structuring, ...) — legacy.
+          * Known-risk intelligence (verified sanctioned-address match).
+          * Behavioral anomaly (unsupervised Isolation Forest) — supporting
+            evidence only; never overrides a verified sanctions match and
+            never, on its own, implies illicit activity.
+
+        Backward compatibility: the original ``risk_score``, ``risk_level``,
+        ``risk_factors``, ``factor_count``, ``description`` and ``timestamp``
+        fields are preserved exactly. New fields are additive.
 
         Args:
             wallet_address: Wallet address to score
             chain: Blockchain name
             transactions: Transaction history (optional)
             connected_addresses: List of connected addresses (optional)
+            graph_features: Optional future graph features. Not required and
+                not computed here; threaded through to feature extraction so
+                the pipeline is ready when the graph team supplies them.
 
         Returns:
-            Risk assessment with score and factors
+            Risk assessment with score, factors, and additive ML/intel fields.
         """
         risk_score = 0
         risk_factors = []
         severity_weights = []
 
-        # 1. Check sanctioned addresses
+        # 1. Check sanctioned addresses (legacy rule-based factor)
         sanction_result = self._check_sanctions(wallet_address, chain)
         if sanction_result:
             risk_score += sanction_result["score"]
@@ -94,25 +145,186 @@ class RiskScorer:
                 risk_factors.append(connection_result)
                 severity_weights.append(connection_result["score"])
 
-        # Cap at 100
-        risk_score = min(100, risk_score)
+        # --- Known-risk intelligence (structured, deterministic) -----------
+        sanction_evidence = self.intelligence.check_address(wallet_address, chain)
+        known_risk_match = sanction_evidence.matched
+        known_risk_evidence = sanction_evidence.to_dict()
+
+        # Deterministic risk accumulated from rule-based heuristics + sanctions.
+        # This is authoritative; the behavioral model only supplements it.
+        deterministic_score = int(min(100, max(0, risk_score)))
+
+        # --- Behavioral anomaly model (supporting evidence only) -----------
+        ml_prediction = None
+        behavioral_findings: List[str] = []
+        ml_anomaly_score = 0.0
+        ml_model_available = (
+            self._anomaly_detector is not None and self._anomaly_detector.is_ready
+        )
+        if ml_model_available:
+            try:
+                ml_prediction = self._anomaly_detector.predict_risk(
+                    wallet_address=wallet_address,
+                    chain=chain,
+                    transactions=transactions,
+                    graph_features=graph_features,
+                )
+                ml_anomaly_score = ml_prediction.anomaly_score
+                behavioral_findings = ml_prediction.findings
+            except Exception as exc:  # pragma: no cover - defensive
+                logger.warning(f"Behavioral anomaly scoring failed: {exc}")
+                ml_prediction = None
+
+        # --- Adaptive fusion -------------------------------------------------
+        # 1) ML signal strength in [0, 1]: only a *confident* behavioral
+        #    anomaly counts — sufficient history + the model's own anomaly flag
+        #    + a score at/above the notable threshold. Insufficient history can
+        #    never produce a confident finding.
+        ml_signal = 0.0
+        if (
+            ml_prediction is not None
+            and ml_prediction.sufficient_history
+            and ml_prediction.is_anomalous
+            and ml_anomaly_score >= self.ML_ANOMALY_THRESHOLD
+        ):
+            span = max(1.0, 100.0 - self.ML_ANOMALY_THRESHOLD)
+            ml_signal = min(1.0, (ml_anomaly_score - self.ML_ANOMALY_THRESHOLD) / span)
+
+        # 2) Adaptive allowance in [0, 1]: the behavioral model may contribute
+        #    MORE when deterministic intelligence is weak/absent, and is
+        #    progressively suppressed as deterministic risk grows. A confirmed
+        #    known-risk (sanctions) match suppresses it entirely so that
+        #    deterministic intelligence dominates.
+        if known_risk_match:
+            adaptive_factor = 0.0
+        else:
+            adaptive_factor = max(
+                0.0, 1.0 - deterministic_score / float(self.HIGH_THRESHOLD)
+            )
+
+        # 3) Bounded behavioral contribution. Max = ML_MAX_CONTRIBUTION, reached
+        #    only when deterministic risk is absent and the anomaly is maximal.
+        ml_contribution = int(
+            round(self.ML_MAX_CONTRIBUTION * adaptive_factor * ml_signal)
+        )
+
+        if ml_contribution > 0:
+            risk_factors.append({
+                "type": "behavioral_anomaly",
+                "score": ml_contribution,
+                "severity": "medium",
+                "description": (
+                    f"Behavioral anomaly score {ml_anomaly_score:.0f}/100 - "
+                    f"anomalous transaction pattern flagged as an investigative "
+                    f"signal (elevated relative to the behavioral baseline; not "
+                    f"evidence of illicit activity on its own)"
+                ),
+                "details": {
+                    "anomaly_score": round(ml_anomaly_score, 2),
+                    "findings": behavioral_findings,
+                    "adaptive_factor": round(adaptive_factor, 3),
+                },
+            })
+
+        # Final fusion (kept fully additive & explainable):
+        #   fused_score = deterministic_score + ml_behavioral_contribution
+        #   + sanctions_floor_adjustment (if a verified match raises it)
+        #   -> clip to [0, 100] = final risk_score
+        fused_score = deterministic_score + ml_contribution
+
+        # A verified sanctioned-address match must remain a critical/high-
+        # confidence signal regardless of the behavioral score. The floor's
+        # effect is exposed explicitly so the breakdown stays additive rather
+        # than making any component appear artificially different.
+        if known_risk_match:
+            floored_score = max(fused_score, self.CRITICAL_THRESHOLD)
+        else:
+            floored_score = fused_score
+        sanctions_floor_adjustment = floored_score - fused_score
+
+        # Clip to the valid range; record whether clipping actually changed it.
+        risk_score = int(min(100, max(0, floored_score)))
+        clipped = risk_score != floored_score
 
         # Determine risk level
         risk_level = self._get_risk_level(risk_score)
 
+        # Evidence quality: verified match > behavioral anomaly > limited.
+        evidence_quality = self._determine_evidence_quality(
+            known_risk_match=known_risk_match,
+            ml_prediction=ml_prediction,
+        )
+
+        data_completeness = (
+            ml_prediction.data_completeness if ml_prediction is not None else 0.0
+        )
+
         logger.info(
             f"Risk score calculated for {wallet_address}: {risk_score} "
-            f"({risk_level}, {len(risk_factors)} factors)"
+            f"({risk_level}, {len(risk_factors)} factors, "
+            f"ml_anomaly={ml_anomaly_score:.1f}, ml_contribution={ml_contribution}, "
+            f"known_risk={known_risk_match})"
         )
 
         return {
+            # --- backward-compatible fields (unchanged contract) ---
             "risk_score": risk_score,
             "risk_level": risk_level,
             "risk_factors": risk_factors,
             "factor_count": len(risk_factors),
             "description": self._get_risk_description(risk_level),
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": datetime.utcnow().isoformat(),
+            # --- additive fields ---
+            "ml_anomaly_score": round(ml_anomaly_score, 2),
+            "known_risk_match": known_risk_match,
+            "known_risk_evidence": known_risk_evidence,
+            "behavioral_findings": behavioral_findings,
+            "evidence_quality": evidence_quality,
+            "data_completeness": round(data_completeness, 3),
+            # Fully additive breakdown:
+            #   final_score = clip( deterministic_score
+            #                       + ml_behavioral_contribution
+            #                       + sanctions_floor_adjustment )
+            # and (no floor) fused_score == deterministic_score
+            #                              + ml_behavioral_contribution.
+            "score_breakdown": {
+                # deterministic/rule-based intelligence (authoritative, pre-ML)
+                "deterministic_score": deterministic_score,
+                # back-compat alias: the deterministic component BEFORE ML and
+                # BEFORE the final clip (never reduced by ML or capping).
+                "rule_based": deterministic_score,
+                # ML behavioral anomaly contribution (bounded, adaptive)
+                "ml_behavioral_contribution": ml_contribution,
+                "behavioral_contribution": ml_contribution,  # back-compat alias
+                "adaptive_ml_factor": round(adaptive_factor, 3),
+                "ml_anomaly_score": round(ml_anomaly_score, 2),
+                "max_ml_contribution": self.ML_MAX_CONTRIBUTION,
+                # explicit fusion arithmetic
+                "fused_score": fused_score,  # deterministic + ml (uncapped, pre-floor)
+                "sanctions_floor_adjustment": sanctions_floor_adjustment,
+                "clipped": clipped,
+                "final_score": risk_score,
+                "known_risk_floor_applied": known_risk_match,
+                "ml_model_available": ml_model_available,
+            },
         }
+
+    def _determine_evidence_quality(
+        self,
+        known_risk_match: bool,
+        ml_prediction: Optional[Any],
+    ) -> str:
+        """Pick the strongest available evidence tier.
+
+        high        -> verified sanctioned-address match
+        behavioral  -> model available with sufficient history
+        limited     -> thin data / no usable model
+        """
+        if known_risk_match:
+            return EVIDENCE_HIGH
+        if ml_prediction is not None and ml_prediction.sufficient_history:
+            return EVIDENCE_BEHAVIORAL
+        return EVIDENCE_LIMITED
 
     def _check_sanctions(
         self,

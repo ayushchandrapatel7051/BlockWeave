@@ -33,6 +33,10 @@ bitcoin==1.1.42
 networkx==3.4
 python-louvain==0.16
 
+# Machine Learning (behavioral anomaly detection)
+scikit-learn==1.5.2
+joblib==1.4.2
+
 # Security
 python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
