@@ -11,10 +11,24 @@ export interface GraphNodeData {
   risk?: number;
   confidence?: number;
   label?: string;
+  onPath?: boolean;
 }
 export interface GraphNode { id: string; position: { x: number; y: number }; data: GraphNodeData; }
-export interface GraphEdge { id: string; source: string; target: string; color?: string; }
+export interface GraphEdge { id: string; source: string; target: string; color?: string; onPath?: boolean; }
 export type GraphLayout = 'force' | 'radial';
+
+// Intro animation timing — formation then path-focus
+const FORM_DURATION = 1.6;   // nodes pop in, staggered, over this window
+const FOCUS_START = 2.4;     // when the path-focus fade-out begins
+const FOCUS_END = 3.6;       // when non-path nodes have fully faded out
+const NON_PATH_MIN = 0;      // off-path nodes vanish entirely when path-focused
+const NON_PATH_EDGE_MIN = 0;
+
+const easeOutCubic = (x: number) => 1 - Math.pow(1 - x, 3);
+const easeOutBack = (x: number) => {
+  const c1 = 1.70158, c3 = c1 + 1;
+  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+};
 
 interface Props {
   nodes: GraphNode[];
@@ -271,8 +285,8 @@ function radialPositions(nodes: GraphNode[], edges: GraphEdge[]) {
   return positions;
 }
 
-interface NodeEntry { node: GraphNode; type: string; width: number; base: THREE.Vector3; seed: number; shape: THREE.Sprite; label: THREE.Sprite; labelOffsetY: number; pulse?: THREE.Sprite; active: boolean; }
-interface EdgeEntry { material: THREE.LineBasicMaterial; source: string; target: string; baseColor: THREE.Color; }
+interface NodeEntry { node: GraphNode; type: string; width: number; base: THREE.Vector3; seed: number; shape: THREE.Sprite; label: THREE.Sprite; labelOffsetY: number; pulse?: THREE.Sprite; active: boolean; onPath: boolean; appearOrder: number; }
+interface EdgeEntry { material: THREE.LineBasicMaterial; source: string; target: string; baseColor: THREE.Color; onPath: boolean; appearOrder: number; }
 
 export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels = true, onNodeClick }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -282,8 +296,24 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
   const stateRef = useRef({ hovered: null as string | null, selected: null as string | null });
   const labelsRef = useRef(showLabels);
   const clickRef = useRef(onNodeClick);
+  const clockRef = useRef<THREE.Clock | null>(null);
+  // `pathMode` keeps the canvas in path-focused view (off-path nodes/edges dimmed).
+  // `replayNonce` increments to re-run the intro animation without re-creating the scene.
+  const [pathMode, setPathMode] = useState(true);
+  const [replayNonce, setReplayNonce] = useState(0);
+  const pathModeRef = useRef(true);
+  pathModeRef.current = pathMode;
+  // Disable path-focus entirely when no node lies on the attribution path —
+  // otherwise the focus phase would dim the whole graph.
+  const hasPath = nodes.some(n => n.data?.onPath);
   labelsRef.current = showLabels;
   clickRef.current = onNodeClick;
+
+  // Reset the animation clock on replay — re-runs the intro animation without
+  // re-creating the Three.js scene.
+  useEffect(() => {
+    clockRef.current = new THREE.Clock();
+  }, [replayNonce]);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -326,6 +356,30 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
       neighbors.get(edge.target)!.add(edge.source);
     }
 
+    // BFS outward from the suspect (root) — gives each node an appearOrder in
+    // [0, 1] used to stagger the formation animation (root pops first).
+    const rootNode = nodes.find(n => n.data?.type === 'suspect') ?? nodes[0];
+    const appearOrder = new Map<string, number>();
+    {
+      const visited = new Set<string>();
+      const queue: string[] = rootNode ? [rootNode.id] : [];
+      let counter = 0;
+      const total = nodes.length || 1;
+      while (queue.length && counter < total) {
+        const id = queue.shift()!;
+        if (visited.has(id)) continue;
+        visited.add(id);
+        appearOrder.set(id, counter++ / total);
+        for (const neighbor of neighbors.get(id) ?? []) {
+          if (!visited.has(neighbor)) queue.push(neighbor);
+        }
+      }
+      // Disconnected components appear last
+      for (const n of nodes) {
+        if (!appearOrder.has(n.id)) appearOrder.set(n.id, 1);
+      }
+    }
+
     const nodeEntries: NodeEntry[] = [];
     const shapeSprites: THREE.Sprite[] = [];
 
@@ -335,37 +389,40 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
       const base = positions?.get(node.id) ?? forcePosition(node);
       base.z += ((node.id.length % 7) / 7) * 0.5 - 0.25;
       const seed = node.id.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
+      const onPath = node.data?.onPath ?? false;
+      const order = appearOrder.get(node.id) ?? 1;
 
-      const shapeMaterial = track(new THREE.SpriteMaterial({ map: shapes[type][0], transparent: true, depthTest: false, depthWrite: false }));
+      const shapeMaterial = track(new THREE.SpriteMaterial({ map: shapes[type][0], transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
       const shape = new THREE.Sprite(shapeMaterial);
       shape.position.copy(base);
-      shape.scale.set(width, width, 1);
+      shape.scale.set(0.001, 0.001, 1);
       shape.renderOrder = 2;
       shape.userData = { id: node.id };
       scene.add(shape);
       shapeSprites.push(shape);
 
       const labelTex = track(labelTexture(node));
-      const labelMaterial = track(new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false, depthWrite: false }));
+      const labelMaterial = track(new THREE.SpriteMaterial({ map: labelTex, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
       const label = new THREE.Sprite(labelMaterial);
       const labelH = 1.7 * (labelTex.image!.height / 640);
       const labelOffsetY = -(width * 0.6 + labelH / 2);
       label.position.set(base.x, base.y + labelOffsetY, base.z);
       label.scale.set(1.7, labelH, 1);
       label.renderOrder = 3;
+      label.visible = false;
       scene.add(label);
 
       let pulse: THREE.Sprite | undefined;
       if (type === 'suspect' || type === 'mixer') {
-        const pulseMaterial = track(new THREE.SpriteMaterial({ map: ringTexture(type), transparent: true, depthTest: false, depthWrite: false }));
+        const pulseMaterial = track(new THREE.SpriteMaterial({ map: ringTexture(type), transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
         pulse = new THREE.Sprite(pulseMaterial);
         pulse.position.copy(base);
-        pulse.scale.set(width, width, 1);
+        pulse.scale.set(0.001, 0.001, 1);
         pulse.renderOrder = 1;
         scene.add(pulse);
       }
 
-      nodeEntries.push({ node, type, width, base, seed, shape, label, labelOffsetY, pulse, active: false });
+      nodeEntries.push({ node, type, width, base, seed, shape, label, labelOffsetY, pulse, active: false, onPath, appearOrder: order });
     }
 
     const edgeEntries: EdgeEntry[] = [];
@@ -382,10 +439,13 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
       const curve = new THREE.QuadraticBezierCurve3(a, control, b);
       const geometry = track(new THREE.BufferGeometry().setFromPoints(curve.getPoints(40)));
       const baseColor = new THREE.Color(edge.color || '#4e5966');
-      const material = track(new THREE.LineBasicMaterial({ color: baseColor, transparent: true, opacity: 0.5 }));
+      const material = track(new THREE.LineBasicMaterial({ color: baseColor, transparent: true, opacity: 0 }));
       const line = new THREE.Line(geometry, material);
       scene.add(line);
-      edgeEntries.push({ material, source: edge.source, target: edge.target, baseColor });
+      const onPath = edge.onPath ?? edge.color === '#57c78a';
+      const sOrder = appearOrder.get(edge.source) ?? 1;
+      const tOrder = appearOrder.get(edge.target) ?? 1;
+      edgeEntries.push({ material, source: edge.source, target: edge.target, baseColor, onPath, appearOrder: Math.max(sOrder, tOrder) });
     }
 
     const raycaster = new THREE.Raycaster();
@@ -446,14 +506,23 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     observer.observe(mount);
 
     let frame = 0;
-    const clock = new THREE.Clock();
+    if (!clockRef.current) clockRef.current = new THREE.Clock();
     const animate = () => {
       frame = requestAnimationFrame(animate);
-      const t = clock.getElapsedTime();
+      const t = clockRef.current!.getElapsedTime();
       const hoveredId = stateRef.current.hovered;
       const selectedId = stateRef.current.selected;
 
+      // Path-focus dim factor (fades 1 → NON_PATH_MIN over FOCUS_START..FOCUS_END)
+      const focusT = Math.max(0, Math.min(1, (t - FOCUS_START) / (FOCUS_END - FOCUS_START)));
+      const focusActive = pathModeRef.current;
+
       for (const entry of nodeEntries) {
+        // Formation: each node pops in over 0.45s, staggered by appearOrder
+        const startT = entry.appearOrder * FORM_DURATION;
+        const localT = Math.max(0, Math.min(1, (t - startT) / 0.45));
+        const reveal = Math.max(0, easeOutBack(localT));
+
         if (entry.type !== 'suspect') {
           entry.shape.position.x = entry.base.x + Math.sin(t * 0.45 + entry.seed) * 0.035;
           entry.shape.position.y = entry.base.y + Math.cos(t * 0.35 + entry.seed * 1.3) * 0.035;
@@ -465,31 +534,55 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
           entry.active = active;
           entry.shape.material.map = shapes[entry.type][active ? 1 : 0];
         }
-        const s = entry.width * (active ? 1.12 : 1);
+        const s = entry.width * reveal * (active ? 1.12 : 1);
         entry.shape.scale.set(s, s, 1);
 
-        let opacity = 1;
+        // Path-focus opacity: non-path nodes dim down to NON_PATH_MIN during focus phase
+        const focusFactor = focusActive
+          ? (entry.onPath ? 1 : Math.max(NON_PATH_MIN, 1 - focusT * (1 - NON_PATH_MIN)))
+          : 1;
+
+        let hoverOpacity = 1;
         if (hoveredId) {
           const near = hoveredId === entry.node.id || neighbors.get(hoveredId)?.has(entry.node.id);
-          opacity = near ? 1 : 0.22;
+          hoverOpacity = near ? 1 : 0.22;
         }
+
+        const opacity = reveal * focusFactor * hoverOpacity;
         entry.shape.material.opacity = opacity;
-        entry.label.material.opacity = opacity;
-        entry.label.visible = labelsRef.current;
+        entry.label.material.opacity = opacity * 0.9;
+        // Once opacity has fully faded (focus complete AND off-path), skip rendering entirely.
+        // Opacity alone leaves ghost rings on some GPUs; this guarantees they're gone.
+        const hidden = focusActive && !entry.onPath && focusT >= 1 && opacity <= 0.01;
+        entry.shape.visible = !hidden;
+        entry.label.visible = labelsRef.current && reveal > 0.1 && !hidden;
 
         if (entry.pulse) {
           entry.pulse.position.copy(entry.shape.position);
           const phase = (t * 0.45 + (entry.seed % 10) * 0.13) % 1;
-          const ps = entry.width * (1.05 + phase * 1.2);
+          const ps = entry.width * reveal * (1.05 + phase * 1.2);
           entry.pulse.scale.set(ps, ps, 1);
-          entry.pulse.material.opacity = 0.5 * (1 - phase);
+          entry.pulse.material.opacity = 0.5 * (1 - phase) * reveal * focusFactor;
+          entry.pulse.visible = !hidden;
         }
       }
 
       edgeEntries.forEach((edge, index) => {
+        const startT = edge.appearOrder * FORM_DURATION;
+        const localT = Math.max(0, Math.min(1, (t - startT) / 0.5));
+        const reveal = easeOutCubic(localT);
+        const focusFactor = focusActive
+          ? (edge.onPath ? 1 : Math.max(NON_PATH_EDGE_MIN, 1 - focusT * (1 - NON_PATH_EDGE_MIN)))
+          : 1;
+
         const hot = hoveredId === edge.source || hoveredId === edge.target;
         edge.material.color.set(hot ? '#f5a524' : edge.baseColor);
-        edge.material.opacity = hot ? 0.68 + Math.sin(t * 4 + index) * 0.18 : hoveredId ? 0.1 : 0.5;
+        const baseOpacity = hot ? 0.68 + Math.sin(t * 4 + index) * 0.18 : hoveredId ? 0.1 : 0.5;
+        const edgeOpacity = baseOpacity * reveal * focusFactor;
+        edge.material.opacity = edgeOpacity;
+        // Skip rendering off-path edges once focus completes
+        const edgeHidden = focusActive && !edge.onPath && focusT >= 1 && edgeOpacity <= 0.01;
+        edge.material.visible = !edgeHidden;
       });
 
       controls.update();
@@ -536,6 +629,9 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
       <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
 
       <div style={{ position: 'absolute', left: 12, top: 12, display: 'flex', gap: 4, padding: 4, background: 'rgba(15,19,23,.9)', border: '1px solid var(--line)', borderRadius: 5 }}>
+        <button className={`mini-button ${pathMode ? 'active' : ''}`} onClick={() => setPathMode(true)} disabled={!hasPath}>Path</button>
+        <button className={`mini-button ${!pathMode ? 'active' : ''}`} onClick={() => setPathMode(false)}>Full</button>
+        <button className="mini-button" aria-label="Replay intro animation" title="Replay intro animation" onClick={() => setReplayNonce(n => n + 1)}>↻</button>
         <button className="mini-button" aria-label="Zoom in" onClick={() => zoom(0.78)}>+</button>
         <button className="mini-button" aria-label="Zoom out" onClick={() => zoom(1.28)}>−</button>
         <button className="mini-button" aria-label="Reset view" onClick={resetView}>⌖</button>

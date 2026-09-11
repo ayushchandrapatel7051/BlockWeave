@@ -78,6 +78,12 @@ function ringPosition(depth: number, index: number): { x: number; y: number } {
 function buildGraph(result: AnalysisResult): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const backendGraph = result.graph;
   const backendNodes = backendGraph?.nodes ?? [];
+  // Pre-compute the set of addresses that lie on the attribution path so we
+  // can mark each node/edge with `onPath` for the canvas intro animation +
+  // path-focused view.
+  const pathAddresses = new Set(
+    (result.attribution?.path ?? []).map(a => a.toLowerCase())
+  );
   if (backendNodes.length > 0) {
     const risk = result.risk_assessment?.risk_score ?? 0;
     const confidence = result.attribution ? Math.round(result.attribution.confidence_score) : undefined;
@@ -89,6 +95,8 @@ function buildGraph(result: AnalysisResult): { nodes: GraphNode[]; edges: GraphE
       const isRoot = node.type === 'root';
       const isVasp = node.type === 'vasp' && Boolean(node.vasp_name);
       const type: GraphNodeData['type'] = isRoot ? 'suspect' : isVasp ? 'vasp' : 'intermediary';
+      const onPath = node.on_attribution_path === true
+        || pathAddresses.has((node.address ?? '').toLowerCase());
       return {
         id: node.id,
         position: ringPosition(node.depth, i),
@@ -99,6 +107,7 @@ function buildGraph(result: AnalysisResult): { nodes: GraphNode[]; edges: GraphE
           risk: isRoot ? risk : Math.max(0, risk - node.depth * 10),
           confidence: isVasp ? confidence : undefined,
           balance: isRoot ? result.wallet_info?.balance : undefined,
+          onPath,
         },
       };
     });
@@ -111,6 +120,7 @@ function buildGraph(result: AnalysisResult): { nodes: GraphNode[]; edges: GraphE
         source: edge.source,
         target: edge.target,
         color: edge.on_attribution_path ? '#57c78a' : edge.source === result.wallet_address?.toLowerCase() ? '#f5a524' : '#4e5966',
+        onPath: edge.on_attribution_path === true,
       }));
 
     return { nodes, edges };
@@ -135,12 +145,12 @@ function buildGraph(result: AnalysisResult): { nodes: GraphNode[]; edges: GraphE
       id,
       position: { x: n > 2 ? 80 + i * spread : 180 + i * 240, y: 220 + (n > 2 ? Math.sin(i * 1.7) * 80 : 0) },
       data: isWallet
-        ? { address, type: 'suspect', label: trunc(address), risk, balance: result.wallet_info?.balance }
+        ? { address, type: 'suspect', label: trunc(address), risk, balance: result.wallet_info?.balance, onPath: true }
         : isVasp
-          ? { address, type: 'vasp', label: result.attribution!.vasp_name, confidence: Math.round(result.attribution!.confidence_score), risk: Math.max(0, risk - 30) }
-          : { address, type: 'intermediary', label: trunc(address), risk: Math.max(5, risk - i * 12) },
+          ? { address, type: 'vasp', label: result.attribution!.vasp_name, confidence: Math.round(result.attribution!.confidence_score), risk: Math.max(0, risk - 30), onPath: true }
+          : { address, type: 'intermediary', label: trunc(address), risk: Math.max(5, risk - i * 12), onPath: true },
     });
-    if (i > 0) edges.push({ id: `e${i}`, source: `n${i - 1}`, target: id, color: isVasp ? '#57c78a' : i === 1 ? '#f5a524' : '#7a8794' });
+    if (i > 0) edges.push({ id: `e${i}`, source: `n${i - 1}`, target: id, color: isVasp ? '#57c78a' : i === 1 ? '#f5a524' : '#7a8794', onPath: true });
   });
 
   return { nodes, edges };
