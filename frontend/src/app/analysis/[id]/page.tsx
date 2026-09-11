@@ -1,11 +1,13 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, Bell, CircleHelp, Download, Network, Search, Share2, TriangleAlert, RotateCw, Activity } from 'lucide-react';
 import type { GraphNode, GraphEdge, GraphLayout, GraphNodeData } from '@/components/graph/GraphCanvas';
 import RightPanel from '@/components/panels/RightPanel';
 import apiClient from '@/lib/api';
 import dynamic from 'next/dynamic';
+import { DEFAULT_TIMEFRAME, TIMEFRAMES, isTimeframe, timeframeCutoff, type Timeframe } from '@/lib/timeframe';
 
 const GraphCanvas = dynamic(() => import('@/components/graph/GraphCanvas'), {
   ssr: false,
@@ -65,41 +67,45 @@ interface AnalysisResult {
 const TRACE_STAGES = ['Validating address', 'Fetching transaction history', 'Tracing transaction paths', 'Identifying VASPs', 'Calculating confidence', 'Assessing risk'];
 const trunc = (addr: string) => (addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr);
 
-type Timeframe = '15d' | '1mo' | '1yr' | '2yr' | 'all';
-const TIMEFRAMES: { key: Timeframe; label: string; days: number | null }[] = [
-  { key: '15d', label: '15d', days: 15 },
-  { key: '1mo', label: '1mo', days: 30 },
-  { key: '1yr', label: '1yr', days: 365 },
-  { key: '2yr', label: '2yr', days: 730 },
-  { key: 'all', label: 'All', days: null },
-];
+// World-space constants — also used by GraphCanvas to position the camera.
+// Origin is the suspect (root). y grows downward to match the canvas texture
+// coordinates used by the existing force layout in GraphCanvas.
+const WORLD_ORIGIN_X = 300;
+const WORLD_ORIGIN_Y = 220;
 
-// Cutoff date for the given timeframe. `null` means no filtering.
-// Edges without a parseable timestamp are kept only for "All" — otherwise
-// we don't know how to bucket them and risk including ancient data in "Last 15d".
-function timeframeCutoff(tf: Timeframe): { sinceMs: number | null; keepNulls: boolean } {
-  const days = TIMEFRAMES.find(t => t.key === tf)?.days ?? null;
-  if (days == null) return { sinceMs: null, keepNulls: true };
-  return { sinceMs: Date.now() - days * 24 * 60 * 60 * 1000, keepNulls: false };
-}
+// Minimum on-screen separation between nodes (in world units, before the
+// forcePosition camera scale of 1/55 px). Below 18px of arc length the node
+// sprites start to visibly overlap.
+const MIN_ARC_PX = 18;
 
-// Depth-ring layout around the (300, 220) origin used by GraphCanvas's
-// force projection. Golden-angle spacing keeps large fan-outs readable.
-// Layout adapts to the node count so that 20 nodes and 1000 nodes both fit
-// inside the same canvas without collapsing into an unreadable mass.
-function ringPosition(depth: number, index: number, total: number): { x: number; y: number } {
-  // Per-depth fan-out: base radius scales with sqrt(total) so dense graphs
-  // don't squash their nodes together, but small graphs stay compact.
-  const spread = 38 + Math.sqrt(Math.max(total, 1)) * 4.2;
-  const radiusPx = 55 * Math.min(0.9 + depth * 0.7, 4.4) + spread * Math.max(depth - 1, 0) * 0.18;
-  // Add a per-depth rotational offset so successive rings don't overlap.
-  const angle = index * 2.399963 + depth * 1.1 + depth * 0.13;
-  return { x: 300 + Math.cos(angle) * radiusPx, y: 220 + Math.sin(angle) * radiusPx };
+// Position the index-th node of a depth layer. The layer may need one or
+// more concentric rings when the layer's population exceeds the first ring's
+// capacity. Ring capacity is derived from the layer's circumference divided
+// by MIN_ARC_PX — never compresses more nodes than it has circumference for.
+function positionInDepth(index: number, depth: number): { x: number; y: number } {
+  if (depth === 0) {
+    return { x: WORLD_ORIGIN_X, y: WORLD_ORIGIN_Y };
+  }
+  const baselineRadius = 60 + depth * 70;
+  const ringWidth = 55;
+  // First-ring capacity (smallest). Slightly conservative.
+  const firstCapacity = Math.max(8, Math.floor((2 * Math.PI * baselineRadius) / MIN_ARC_PX));
+  const ringIndex = Math.floor(index / Math.max(firstCapacity, 1));
+  const indexInRing = index - ringIndex * firstCapacity;
+  const radius = baselineRadius + ringIndex * ringWidth;
+  // Offset each successive ring rotationally so its slots fall between the
+  // previous ring's slots — better packing when a layer spans >1 ring.
+  const ringOffset = ringIndex * 0.5;
+  const angle = (indexInRing / Math.max(firstCapacity, 1)) * Math.PI * 2 + ringOffset;
+  return {
+    x: WORLD_ORIGIN_X + Math.cos(angle) * radius,
+    y: WORLD_ORIGIN_Y + Math.sin(angle) * radius,
+  };
 }
 
 // Build the graph from the backend's full transaction graph
 // (nodes/edges traced from the blockchain), not just the attribution path.
-function buildGraph(result: AnalysisResult, timeframe: Timeframe = 'all'): { nodes: GraphNode[]; edges: GraphEdge[] } {
+function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEFRAME): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const backendGraph = result.graph;
   const backendNodes = backendGraph?.nodes ?? [];
   // Pre-compute the set of addresses that lie on the attribution path so we
@@ -117,30 +123,41 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = 'all'): { nod
   if (backendNodes.length > 0) {
     const risk = result.risk_assessment?.risk_score ?? 0;
     const confidence = result.attribution ? Math.round(result.attribution.confidence_score) : undefined;
-    const counters = new Map<number, number>();
 
-    const nodes: GraphNode[] = backendNodes.map(node => {
-      const i = counters.get(node.depth) ?? 0;
-      counters.set(node.depth, i + 1);
-      const isRoot = node.type === 'root';
-      const isVasp = node.type === 'vasp' && Boolean(node.vasp_name);
-      const type: GraphNodeData['type'] = isRoot ? 'suspect' : isVasp ? 'vasp' : 'intermediary';
-      const onPath = node.on_attribution_path === true
-        || pathAddresses.has((node.address ?? '').toLowerCase());
-      return {
-        id: node.id,
-        position: ringPosition(node.depth, i, backendNodes.length),
-        data: {
-          address: node.address,
-          type,
-          label: isVasp ? node.vasp_name! : trunc(node.address),
-          risk: isRoot ? risk : Math.max(0, risk - node.depth * 10),
-          confidence: isVasp ? confidence : undefined,
-          balance: isRoot ? result.wallet_info?.balance : undefined,
-          onPath,
-        },
-      };
-    });
+    // Group raw backend nodes by depth — we'll compute positions per layer
+    // so each layer gets its own concentric ring(s) with enough circumference.
+    const byDepth = new Map<number, BackendGraphNode[]>();
+    for (const node of backendNodes) {
+      const d = Math.max(0, node.depth ?? 0);
+      if (!byDepth.has(d)) byDepth.set(d, []);
+      byDepth.get(d)!.push(node);
+    }
+    const depthKeys = Array.from(byDepth.keys()).sort((a, b) => a - b);
+
+    const nodes: GraphNode[] = [];
+    for (const depth of depthKeys) {
+      const layer = byDepth.get(depth)!;
+      layer.forEach((node, i) => {
+        const isRoot = node.type === 'root';
+        const isVasp = node.type === 'vasp' && Boolean(node.vasp_name);
+        const type: GraphNodeData['type'] = isRoot ? 'suspect' : isVasp ? 'vasp' : 'intermediary';
+        const onPath = node.on_attribution_path === true
+          || pathAddresses.has((node.address ?? '').toLowerCase());
+        nodes.push({
+          id: node.id,
+          position: positionInDepth(i, depth),
+          data: {
+            address: node.address,
+            type,
+            label: isVasp ? node.vasp_name! : trunc(node.address),
+            risk: isRoot ? risk : Math.max(0, risk - depth * 10),
+            confidence: isVasp ? confidence : undefined,
+            balance: isRoot ? result.wallet_info?.balance : undefined,
+            onPath,
+          },
+        });
+      });
+    }
 
     const nodeIds = new Set(nodes.map(n => n.id));
     const edgesRaw = (backendGraph?.edges ?? []).filter(edge =>
@@ -261,6 +278,14 @@ function Header({ id }: { id: string }) {
 }
 
 export default function AnalysisPage({ params }: { params: Promise<{ id: string }> }) {
+  const searchParams = useSearchParams();
+  // Initial timeframe comes from the wallet-entry page's selector via
+  // ?timeframe=… query param. Falls back to the project's default ('1mo')
+  // when the user opened the page directly or the value is invalid.
+  const initialTimeframe: Timeframe = (() => {
+    const tf = searchParams?.get('timeframe');
+    return isTimeframe(tf) ? tf : DEFAULT_TIMEFRAME;
+  })();
   const [id, setId] = useState('loading');
   const [selected, setSelected] = useState<GraphNode | null>(null);
   const [layout, setLayout] = useState<GraphLayout>('force');
@@ -269,10 +294,18 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
   const [phase, setPhase] = useState<'loading' | 'processing' | 'ready' | 'failed'>('loading');
   const [error, setError] = useState('');
   const [rerunning, setRerunning] = useState(false);
-  const [timeframe, setTimeframe] = useState<Timeframe>('1mo');
+  const [timeframe, setTimeframe] = useState<Timeframe>(initialTimeframe);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => { params.then(p => setId(p.id)); }, [params]);
+
+  // Re-sync timeframe if the user navigates with a different ?timeframe=.
+  // (Useful for browsers back/forward navigation between analyses.)
+  useEffect(() => {
+    const tf = searchParams?.get('timeframe');
+    if (isTimeframe(tf) && tf !== timeframe) setTimeframe(tf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const poll = useCallback(async (analysisId: string) => {
     try {

@@ -259,6 +259,36 @@ function forcePosition(node: GraphNode) {
   return new THREE.Vector3((node.position.x - 300) / 55, -(node.position.y - 220) / 55, 0);
 }
 
+// Pixel → world scale used by forcePosition. Defined here so the camera
+// math can reason about the same conversion the sprites use.
+const PX_PER_WORLD = 55;
+
+// Compute the bounding radius (in world units) of all node positions, with a
+// small node-sprite margin so sprites aren't clipped at the edge of view.
+function nodeBoundsRadius(nodes: GraphNode[], layoutPositions: Map<string, THREE.Vector3> | null) {
+  let maxR = 0;
+  for (const node of nodes) {
+    const pos = layoutPositions?.get(node.id) ?? forcePosition(node);
+    const r = Math.sqrt(pos.x * pos.x + pos.y * pos.y);
+    if (r > maxR) maxR = r;
+  }
+  return maxR + 0.6; // half-sprite margin
+}
+
+// Camera distance needed to fit a sphere of radius `r` inside a 45° FOV with
+// `padding` of extra room around it. With aspect < 1 (tall container) the
+// vertical FOV is the binding constraint.
+function cameraDistanceFor(radius: number, aspect: number, padding = 1.18) {
+  const vFov = (45 * Math.PI) / 180;
+  // Vertical fit
+  const distV = radius / Math.tan(vFov / 2);
+  // Horizontal fit — wider aspect = larger distance (never shrinks below vertical)
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+  const distH = aspect >= 1 ? radius / Math.tan(hFov / 2) : 0;
+  const distance = Math.max(distV, distH) * padding;
+  return Math.max(6, distance);
+}
+
 function radialPositions(nodes: GraphNode[], edges: GraphEdge[]) {
   const adjacency = new Map<string, Set<string>>();
   for (const edge of edges) {
@@ -324,16 +354,33 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     if (!mount) return;
 
     const scene = new THREE.Scene();
-    // Initial camera distance scales with node count — small graphs stay
-    // close (frames nicely), large graphs pull back so 1000 nodes don't
-    // pile up on top of each other in the centre of the canvas.
     const nodeCount = nodes.length;
-    const initialDistance = Math.min(25, 10 + Math.log2(Math.max(nodeCount, 2)) * 1.8);
-    const fogNear = Math.max(8, initialDistance - 5);
+
+    // Layout decisions made early so we can fit the camera to the actual
+    // node positions rather than guessing. For radial layout this is the
+    // in-canvas radial position map; for force it's derived per-node.
+    const layoutPositions = layout === 'radial' ? radialPositions(nodes, edges) : null;
+    const boundsRadius = nodeBoundsRadius(nodes, layoutPositions);
+    // Width/aspect read from the actual DOM container — keeps the network
+    // centred inside the left graph panel only, not the whole page.
+    const containerWidth = mount.clientWidth || 1;
+    const containerHeight = mount.clientHeight || 1;
+    const aspect = containerWidth / containerHeight;
+
+    // Adaptive node-size factor: dense graphs shrink nodes moderately so
+    // 1000+ nodes don't blob into a single glowing mass. Caps at 0.55 so
+    // individual nodes remain identifiable.
+    const sizeFactor = Math.max(0.55, 1 - Math.log10(Math.max(nodeCount, 1)) * 0.22);
+    // Adaptive edge / glow opacity: drop default opacity as the graph grows.
+    const edgeFactor = Math.max(0.55, 1 - Math.log10(Math.max(nodeCount, 1)) * 0.12);
+
+    const initialDistance = cameraDistanceFor(boundsRadius, aspect);
+    const fogNear = Math.max(initialDistance - 4, 2);
     const fogFar = initialDistance + 22;
     scene.fog = new THREE.Fog(0x0a0d10, fogNear, fogFar);
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+    const camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 200);
     camera.position.set(0, 0, initialDistance);
+    camera.lookAt(0, 0, 0);
     cameraRef.current = camera;
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setClearColor(0x0a0d10, 1);
@@ -344,10 +391,12 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.minDistance = 3;
-    controls.maxDistance = Math.max(35, initialDistance + 14);
+    // Max zoom-out scales with how big the graph actually is — 1000-node
+    // graphs let the user pull way back; 20-node graphs cap close in.
+    controls.maxDistance = Math.max(35, initialDistance * 1.8);
     controlsRef.current = controls;
 
-    const grid = new THREE.GridHelper(36, 36, 0x1c232a, 0x11161b);
+    const grid = new THREE.GridHelper(Math.max(48, boundsRadius * PX_PER_WORLD * 1.4), 36, 0x1c232a, 0x11161b);
     grid.rotation.x = Math.PI / 2;
     grid.position.z = -0.9;
     scene.add(grid);
@@ -356,7 +405,7 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     const track = <T extends { dispose: () => void }>(resource: T): T => { disposables.push(resource); return resource; };
 
     const shapes = shapeTextures();
-    const positions = layout === 'radial' ? radialPositions(nodes, edges) : null;
+    const positions = layoutPositions;
     const nodeById = new Map(nodes.map(n => [n.id, n]));
 
     const neighbors = new Map<string, Set<string>>();
@@ -396,7 +445,11 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
 
     for (const node of nodes) {
       const type = typeOf(node);
-      const width = NODE_WIDTH[type] ?? 1.02;
+      // Node width shrinks with graph density (LOD). Root keeps its full size
+      // so the suspect remains visually dominant even when surrounded by 1000
+      // intermediaries.
+      const isRootNode = type === 'suspect';
+      const width = (NODE_WIDTH[type] ?? 1.02) * (isRootNode ? 1 : sizeFactor);
       const base = positions?.get(node.id) ?? forcePosition(node);
       base.z += ((node.id.length % 7) / 7) * 0.5 - 0.25;
       const seed = node.id.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
@@ -605,9 +658,10 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
         edge.material.color.set(hot ? '#f5a524' : edge.baseColor);
         // Edges are visually subtler at default zoom and pop when hovered —
         // prevents the "everything connects to everything" black-hole look
-        // when there are hundreds of edges.
+        // when there are hundreds of edges. `edgeFactor` additionally dims
+        // edges proportional to graph size.
         const baseOpacity = hot ? 0.78 : hoveredId ? 0.12 : 0.32;
-        const edgeOpacity = baseOpacity * reveal * focusFactor;
+        const edgeOpacity = baseOpacity * edgeFactor * reveal * focusFactor;
         edge.material.opacity = edgeOpacity;
         // Skip rendering off-path edges once focus completes
         const edgeHidden = focusActive && !edge.onPath && focusT >= 1 && edgeOpacity <= 0.01;
@@ -644,11 +698,14 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
   const resetView = () => {
     const cam = cameraRef.current, controls = controlsRef.current;
     if (!cam || !controls) return;
-    // Pull the camera back proportionally to node count — mirrors the
-    // initial framing so "reset view" lands users back where the graph
-    // was first laid out, not always at a fixed 11-unit zoom.
-    const resetDistance = Math.min(25, 10 + Math.log2(Math.max(nodes.length, 2)) * 1.8);
+    // Refit the camera using the actual node bounding box and the current
+    // container aspect. Centers the network back inside the left panel.
+    const positions = layout === 'radial' ? radialPositions(nodes, edges) : null;
+    const boundsRadius = nodeBoundsRadius(nodes, positions);
+    const aspect = cam.aspect || 1;
+    const resetDistance = cameraDistanceFor(boundsRadius, aspect);
     cam.position.set(0, 0, resetDistance);
+    cam.lookAt(0, 0, 0);
     controls.target.set(0, 0, 0);
     controls.update();
   };

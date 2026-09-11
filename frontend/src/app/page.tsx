@@ -5,6 +5,7 @@ import { Map, Network, Plus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import LoadingScreen from '@/components/ui/LoadingScreen';
 import apiClient from '@/lib/api';
+import { DEFAULT_TIMEFRAME, TIMEFRAMES, type Timeframe } from '@/lib/timeframe';
 
 type CaseRow = {
   id: string;
@@ -164,6 +165,7 @@ function ActivityFeed({ paused, onPause }: { paused: boolean; onPause: () => voi
 export default function Dashboard() {
   const router = useRouter();
   const [wallet, setWallet] = useState('');
+  const [timeframe, setTimeframe] = useState<Timeframe>(DEFAULT_TIMEFRAME);
   const [loading, setLoading] = useState(false);
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -175,7 +177,9 @@ export default function Dashboard() {
     try {
       const result = await apiClient.analyzeWallet({ wallet_address: wallet.trim() });
       if (result?.analysis_id) {
-        router.push(`/analysis/${result.analysis_id}`);
+        // Carry the chosen timeframe into the analysis page via the URL so the
+        // graph loads with the same window the user picked here.
+        router.push(`/analysis/${result.analysis_id}?timeframe=${timeframe}`);
         return;
       }
       setError('The analysis service did not return an analysis ID.');
@@ -350,34 +354,70 @@ export default function Dashboard() {
                     Analyze a wallet to open its network
                   </span>
                 </div>
-                <div style={{ display: 'flex', gap: 10, width: '100%', maxWidth: 480 }}>
-                  <input
-                    value={wallet}
-                    onChange={event => setWallet(event.target.value)}
-                    onKeyDown={event => event.key === 'Enter' && analyze()}
-                    placeholder="Wallet address..."
-                    style={{
-                      flex: 1,
-                      height: 38,
-                      padding: '0 14px',
-                      background: 'var(--bg-2)',
-                      border: '1px solid var(--line-strong)',
-                      borderRadius: 5,
-                      color: 'var(--ink-0)',
-                      fontSize: 13,
-                      outline: 'none',
-                      transition: 'border-color 0.15s',
-                    }}
-                    onFocus={e => (e.target.style.borderColor = 'var(--accent)')}
-                    onBlur={e => (e.target.style.borderColor = 'var(--line-strong)')}
-                  />
-                  <button
-                    className="btn-primary"
-                    onClick={analyze}
-                    style={{ height: 38, padding: '0 20px', whiteSpace: 'nowrap' }}
-                  >
-                    Find network
-                  </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', maxWidth: 520 }}>
+                  <div style={{ display: 'flex', gap: 10, width: '100%' }}>
+                    <input
+                      value={wallet}
+                      onChange={event => setWallet(event.target.value)}
+                      onKeyDown={event => event.key === 'Enter' && analyze()}
+                      placeholder="Wallet address..."
+                      style={{
+                        flex: 1,
+                        height: 38,
+                        padding: '0 14px',
+                        background: 'var(--bg-2)',
+                        border: '1px solid var(--line-strong)',
+                        borderRadius: 5,
+                        color: 'var(--ink-0)',
+                        fontSize: 13,
+                        outline: 'none',
+                        transition: 'border-color 0.15s',
+                      }}
+                      onFocus={e => (e.target.style.borderColor = 'var(--accent)')}
+                      onBlur={e => (e.target.style.borderColor = 'var(--line-strong)')}
+                    />
+                    <button
+                      className="btn-primary"
+                      onClick={analyze}
+                      style={{ height: 38, padding: '0 20px', whiteSpace: 'nowrap' }}
+                    >
+                      Find network
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span
+                      className="mono"
+                      style={{ fontSize: 10, color: 'var(--ink-3)', letterSpacing: '.1em', textTransform: 'uppercase' }}
+                    >
+                      Timeframe
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="Timeframe"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 2,
+                        padding: 2,
+                        border: '1px solid var(--line-strong)',
+                        borderRadius: 4,
+                        background: 'var(--bg-2)',
+                      }}
+                    >
+                      {TIMEFRAMES.map(tf => (
+                        <button
+                          key={tf.key}
+                          type="button"
+                          onClick={() => setTimeframe(tf.key)}
+                          className={`mini-button ${timeframe === tf.key ? 'active' : ''}`}
+                          title={tf.key === 'all' ? 'All transactions' : `Last ${tf.label}`}
+                          style={{ height: 22, padding: '0 8px', fontSize: 10 }}
+                        >
+                          {tf.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
               <div
