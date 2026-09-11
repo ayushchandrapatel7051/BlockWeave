@@ -44,7 +44,7 @@ const COLORS: Record<string, string> = {
   mixer: '#ff4050', intermediary: '#ffb020', unknown: '#ffb020',
 };
 const NODE_WIDTH: Record<string, number> = {
-  suspect: 1.32, target: 1.32, vasp: 1.32, mixer: 1.12, intermediary: 1.02, unknown: 1.02,
+  suspect: 1.55, target: 1.55, vasp: 1.5, mixer: 1.35, intermediary: 1.25, unknown: 1.25,
 };
 
 function typeOf(node: GraphNode) { return node.data?.type || 'unknown'; }
@@ -89,20 +89,91 @@ function makeTexture(draw: (ctx: CanvasRenderingContext2D) => void, w = 256, h =
   return texture;
 }
 
+// Lighten (amount > 0) or darken (amount < 0) a hex color toward white/black.
+function shade(hex: string, amount: number) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  const mix = (c: number) => Math.round(amount >= 0 ? c + (255 - c) * amount : c * (1 + amount));
+  return `rgb(${mix(r)},${mix(g)},${mix(b)})`;
+}
+
 function drawShape(ctx: CanvasRenderingContext2D, type: string, active: boolean) {
   const cx = 128, cy = 128;
   const color = COLORS[type] ?? COLORS.unknown;
-  const radius = 100;
+  const r = 94;
 
-  // Solid flat disc — no glow, no glossy highlight
-  ctx.fillStyle = color;
+  // Drop shadow cast by the orb — offset down-right so a dark crescent
+  // peeks out behind the sphere and reads as depth
+  const drop = ctx.createRadialGradient(cx + 12, cy + 16, r * 0.4, cx + 12, cy + 16, r + 10);
+  drop.addColorStop(0, 'rgba(0,0,0,0.5)');
+  drop.addColorStop(0.75, 'rgba(0,0,0,0.35)');
+  drop.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = drop;
   ctx.beginPath();
-  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.arc(cx + 12, cy + 16, r + 10, 0, Math.PI * 2);
   ctx.fill();
 
-  // Dark edge so overlapping discs still separate visually
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
-  ctx.lineWidth = 3;
+  // Contact shadow — grounds the orb and sells the 3D float
+  const shY = cy + r * 0.88;
+  const shadow = ctx.createRadialGradient(cx, shY, 0, cx, shY, 62);
+  shadow.addColorStop(0, 'rgba(0,0,0,0.68)');
+  shadow.addColorStop(0.55, 'rgba(0,0,0,0.3)');
+  shadow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.save();
+  ctx.translate(cx, shY);
+  ctx.scale(1, 0.3);
+  ctx.translate(-cx, -shY);
+  ctx.fillStyle = shadow;
+  ctx.beginPath();
+  ctx.arc(cx, shY, 62, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Lit sphere body — key light from top-left, falloff to lower-right
+  const body = ctx.createRadialGradient(
+    cx - r * 0.4, cy - r * 0.45, r * 0.08,
+    cx - r * 0.08, cy - r * 0.05, r * 1.18
+  );
+  body.addColorStop(0, shade(color, 0.7));
+  body.addColorStop(0.25, shade(color, 0.28));
+  body.addColorStop(0.55, color);
+  body.addColorStop(0.85, shade(color, -0.3));
+  body.addColorStop(1, shade(color, -0.52));
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Specular highlight — the glossy spot
+  const specX = cx - r * 0.4, specY = cy - r * 0.46;
+  const spec = ctx.createRadialGradient(specX, specY, 1, specX, specY, r * 0.42);
+  spec.addColorStop(0, `rgba(255,255,255,${active ? 0.95 : 0.75})`);
+  spec.addColorStop(0.35, 'rgba(255,255,255,0.16)');
+  spec.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = spec;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Rim light along the lower-right edge — bounce light, gives roundness
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.clip();
+  const rimX = cx + r * 0.5, rimY = cy + r * 0.55;
+  const rim = ctx.createRadialGradient(rimX, rimY, r * 0.45, rimX, rimY, r * 0.85);
+  rim.addColorStop(0, 'rgba(255,255,255,0)');
+  rim.addColorStop(1, 'rgba(255,255,255,0.22)');
+  ctx.fillStyle = rim;
+  ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  ctx.restore();
+
+  // Crisp silhouette edge
+  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 1, 0, Math.PI * 2);
   ctx.stroke();
 
   // Selection ring / suspect halo
@@ -110,14 +181,17 @@ function drawShape(ctx: CanvasRenderingContext2D, type: string, active: boolean)
     ctx.strokeStyle = active ? '#ffffff' : hexA(color, 0.9);
     ctx.lineWidth = active ? 5 : 3.5;
     ctx.beginPath();
-    ctx.arc(cx, cy, radius + (active ? 9 : 6), 0, Math.PI * 2);
+    ctx.arc(cx, cy, r + (active ? 10 : 7), 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  // Draw inner vector icons (scaled up to match the solid disc)
+  // Draw inner vector icons with a soft drop shadow for depth
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.scale(1.9, 1.9);
+  ctx.scale(2.2, 2.2);
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 5;
+  ctx.shadowOffsetY = 2;
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 2.0;
@@ -186,9 +260,15 @@ function shapeTextures() {
   if (!shapeCache) {
     shapeCache = {};
     for (const type of Object.keys(COLORS)) {
+      // Draw at 2× resolution so the sphere shading stays smooth when a
+      // node is rendered large (root/suspect boost, hover zoom).
+      const draw2x = (active: boolean) => (ctx: CanvasRenderingContext2D) => {
+        ctx.scale(2, 2);
+        drawShape(ctx, type, active);
+      };
       shapeCache[type] = [
-        makeTexture(ctx => drawShape(ctx, type, false)),
-        makeTexture(ctx => drawShape(ctx, type, true)),
+        makeTexture(draw2x(false), 512, 512),
+        makeTexture(draw2x(true), 512, 512),
       ];
     }
   }
@@ -239,7 +319,7 @@ function nodeBounds(nodes: GraphNode[], layoutPositions: Map<string, THREE.Vecto
     if (ax > maxX) maxX = ax;
     if (ay > maxY) maxY = ay;
   }
-  return { halfWidth: maxX + 0.9, halfHeight: maxY + 0.9 };
+  return { halfWidth: maxX + 1.1, halfHeight: maxY + 1.1 };
 }
 
 // Camera distance needed to fit the graph box inside a 45° FOV viewport with
