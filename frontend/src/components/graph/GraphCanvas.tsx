@@ -18,7 +18,8 @@ export interface GraphEdge { id: string; source: string; target: string; color?:
 export type GraphLayout = 'force' | 'radial';
 
 // Intro animation timing — formation then path-focus
-const FORM_DURATION = 1.6;   // nodes pop in, staggered, over this window
+// FORM_DURATION scales with node count so 20 nodes animate quickly while
+// 1000 nodes still get a noticeable-but-bounded stagger (capped at 2.4s).
 const FOCUS_START = 2.4;     // when the path-focus fade-out begins
 const FOCUS_END = 3.6;       // when non-path nodes have fully faded out
 const NON_PATH_MIN = 0;      // off-path nodes vanish entirely when path-focused
@@ -55,7 +56,12 @@ function labelOf(node: GraphNode) {
   return addr || node.id;
 }
 
-function trunc(label: string) { return label.length > 16 ? `${label.slice(0, 15)}…` : label; }
+function trunc(label: string) { return label.length > 13 ? `${label.slice(0, 6)}…${label.slice(-4)}` : label; }
+
+// Camera-distance sweet-spot — labels read at ~10–14 units, hide below 8 and
+// only show full address when the user zooms in past 7.
+const LABEL_FULL_ZOOM = 7;
+const LABEL_HIDE_ZOOM = 11;
 
 function hexA(hex: string, alpha: number) {
   const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
@@ -235,20 +241,18 @@ function ringTexture(type: string) {
 
 function labelTexture(node: GraphNode) {
   const type = typeOf(node);
-  const sub = type === 'vasp' && node.data?.confidence !== undefined ? `conf ${node.data.confidence}%` : undefined;
-  const h = sub ? 200 : 120;
+  // VASP labels carry the bank name (already short) — show it directly.
+  // Everything else uses the shortened 0x12ab…89ef form so the canvas
+  // doesn't drown in 42-character addresses at low zoom.
+  const isVasp = type === 'vasp';
+  const labelText = isVasp ? labelOf(node) : trunc(labelOf(node));
   return makeTexture(ctx => {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 10;
     ctx.font = '600 44px ui-monospace, "JetBrains Mono", Menlo, monospace';
-    ctx.fillStyle = '#dbe4ee';
-    ctx.fillText(trunc(labelOf(node)), 320, sub ? 58 : 60, 600);
-    if (sub) {
-      ctx.font = '500 36px ui-monospace, "JetBrains Mono", Menlo, monospace';
-      ctx.fillStyle = '#66788c';
-      ctx.fillText(sub, 320, 142, 600);
-    }
-  }, 640, h);
+    ctx.fillStyle = isVasp ? '#9be7c4' : '#dbe4ee';
+    ctx.fillText(labelText, 320, 60, 600);
+  }, 640, 120);
 }
 
 function forcePosition(node: GraphNode) {
@@ -320,9 +324,16 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     if (!mount) return;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(0x0a0d10, 15, 34);
+    // Initial camera distance scales with node count — small graphs stay
+    // close (frames nicely), large graphs pull back so 1000 nodes don't
+    // pile up on top of each other in the centre of the canvas.
+    const nodeCount = nodes.length;
+    const initialDistance = Math.min(25, 10 + Math.log2(Math.max(nodeCount, 2)) * 1.8);
+    const fogNear = Math.max(8, initialDistance - 5);
+    const fogFar = initialDistance + 22;
+    scene.fog = new THREE.Fog(0x0a0d10, fogNear, fogFar);
     const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
-    camera.position.set(0, 0, 11);
+    camera.position.set(0, 0, initialDistance);
     cameraRef.current = camera;
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setClearColor(0x0a0d10, 1);
@@ -333,10 +344,10 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.minDistance = 3;
-    controls.maxDistance = 25;
+    controls.maxDistance = Math.max(35, initialDistance + 14);
     controlsRef.current = controls;
 
-    const grid = new THREE.GridHelper(18, 18, 0x1c232a, 0x11161b);
+    const grid = new THREE.GridHelper(36, 36, 0x1c232a, 0x11161b);
     grid.rotation.x = Math.PI / 2;
     grid.position.z = -0.9;
     scene.add(grid);
@@ -507,6 +518,16 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
 
     let frame = 0;
     if (!clockRef.current) clockRef.current = new THREE.Clock();
+    // Scale stagger window with node count: 20 nodes finish in 1.2s, 1000 in
+    // 2.4s. Caps the worst-case visual dump while keeping small graphs snappy.
+    const formDuration = Math.min(2.4, 1.2 + Math.log2(Math.max(nodeCount, 2)) * 0.18);
+    // Zoom-aware label visibility: hide labels when the camera is too far for
+    // them to be readable (proxy: camera distance from origin in world units).
+    const showLabelsAt = (distance: number) => {
+      if (distance < LABEL_FULL_ZOOM) return 1;          // full label
+      if (distance > LABEL_HIDE_ZOOM) return 0;         // hidden
+      return 1 - (distance - LABEL_FULL_ZOOM) / (LABEL_HIDE_ZOOM - LABEL_FULL_ZOOM);
+    };
     const animate = () => {
       frame = requestAnimationFrame(animate);
       const t = clockRef.current!.getElapsedTime();
@@ -516,10 +537,12 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
       // Path-focus dim factor (fades 1 → NON_PATH_MIN over FOCUS_START..FOCUS_END)
       const focusT = Math.max(0, Math.min(1, (t - FOCUS_START) / (FOCUS_END - FOCUS_START)));
       const focusActive = pathModeRef.current;
+      const camDist = camera.position.length();
+      const labelVisibility = labelsRef.current ? showLabelsAt(camDist) : 0;
 
       for (const entry of nodeEntries) {
         // Formation: each node pops in over 0.45s, staggered by appearOrder
-        const startT = entry.appearOrder * FORM_DURATION;
+        const startT = entry.appearOrder * formDuration;
         const localT = Math.max(0, Math.min(1, (t - startT) / 0.45));
         const reveal = Math.max(0, easeOutBack(localT));
 
@@ -534,7 +557,10 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
           entry.active = active;
           entry.shape.material.map = shapes[entry.type][active ? 1 : 0];
         }
-        const s = entry.width * reveal * (active ? 1.12 : 1);
+        // Suspect (root) gets a static 1.25x scale boost so it always stands
+        // out from its neighbours — visual hierarchy.
+        const rootBoost = entry.type === 'suspect' ? 1.25 : 1;
+        const s = entry.width * reveal * (active ? 1.18 : 1) * rootBoost;
         entry.shape.scale.set(s, s, 1);
 
         // Path-focus opacity: non-path nodes dim down to NON_PATH_MIN during focus phase
@@ -550,12 +576,12 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
 
         const opacity = reveal * focusFactor * hoverOpacity;
         entry.shape.material.opacity = opacity;
-        entry.label.material.opacity = opacity * 0.9;
+        entry.label.material.opacity = opacity * 0.9 * labelVisibility;
         // Once opacity has fully faded (focus complete AND off-path), skip rendering entirely.
         // Opacity alone leaves ghost rings on some GPUs; this guarantees they're gone.
         const hidden = focusActive && !entry.onPath && focusT >= 1 && opacity <= 0.01;
         entry.shape.visible = !hidden;
-        entry.label.visible = labelsRef.current && reveal > 0.1 && !hidden;
+        entry.label.visible = labelVisibility > 0.05 && reveal > 0.1 && !hidden;
 
         if (entry.pulse) {
           entry.pulse.position.copy(entry.shape.position);
@@ -568,7 +594,7 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
       }
 
       edgeEntries.forEach((edge, index) => {
-        const startT = edge.appearOrder * FORM_DURATION;
+        const startT = edge.appearOrder * formDuration;
         const localT = Math.max(0, Math.min(1, (t - startT) / 0.5));
         const reveal = easeOutCubic(localT);
         const focusFactor = focusActive
@@ -577,7 +603,10 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
 
         const hot = hoveredId === edge.source || hoveredId === edge.target;
         edge.material.color.set(hot ? '#f5a524' : edge.baseColor);
-        const baseOpacity = hot ? 0.68 + Math.sin(t * 4 + index) * 0.18 : hoveredId ? 0.1 : 0.5;
+        // Edges are visually subtler at default zoom and pop when hovered —
+        // prevents the "everything connects to everything" black-hole look
+        // when there are hundreds of edges.
+        const baseOpacity = hot ? 0.78 : hoveredId ? 0.12 : 0.32;
         const edgeOpacity = baseOpacity * reveal * focusFactor;
         edge.material.opacity = edgeOpacity;
         // Skip rendering off-path edges once focus completes
@@ -615,7 +644,11 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
   const resetView = () => {
     const cam = cameraRef.current, controls = controlsRef.current;
     if (!cam || !controls) return;
-    cam.position.set(0, 0, 11);
+    // Pull the camera back proportionally to node count — mirrors the
+    // initial framing so "reset view" lands users back where the graph
+    // was first laid out, not always at a fixed 11-unit zoom.
+    const resetDistance = Math.min(25, 10 + Math.log2(Math.max(nodes.length, 2)) * 1.8);
+    cam.position.set(0, 0, resetDistance);
     controls.target.set(0, 0, 0);
     controls.update();
   };

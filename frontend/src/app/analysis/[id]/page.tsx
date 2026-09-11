@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Bell, CircleHelp, Download, Network, Search, Share2, TriangleAlert, RotateCw, Activity } from 'lucide-react';
 import type { GraphNode, GraphEdge, GraphLayout, GraphNodeData } from '@/components/graph/GraphCanvas';
@@ -65,17 +65,41 @@ interface AnalysisResult {
 const TRACE_STAGES = ['Validating address', 'Fetching transaction history', 'Tracing transaction paths', 'Identifying VASPs', 'Calculating confidence', 'Assessing risk'];
 const trunc = (addr: string) => (addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr);
 
+type Timeframe = '15d' | '1mo' | '1yr' | '2yr' | 'all';
+const TIMEFRAMES: { key: Timeframe; label: string; days: number | null }[] = [
+  { key: '15d', label: '15d', days: 15 },
+  { key: '1mo', label: '1mo', days: 30 },
+  { key: '1yr', label: '1yr', days: 365 },
+  { key: '2yr', label: '2yr', days: 730 },
+  { key: 'all', label: 'All', days: null },
+];
+
+// Cutoff date for the given timeframe. `null` means no filtering.
+// Edges without a parseable timestamp are kept only for "All" — otherwise
+// we don't know how to bucket them and risk including ancient data in "Last 15d".
+function timeframeCutoff(tf: Timeframe): { sinceMs: number | null; keepNulls: boolean } {
+  const days = TIMEFRAMES.find(t => t.key === tf)?.days ?? null;
+  if (days == null) return { sinceMs: null, keepNulls: true };
+  return { sinceMs: Date.now() - days * 24 * 60 * 60 * 1000, keepNulls: false };
+}
+
 // Depth-ring layout around the (300, 220) origin used by GraphCanvas's
 // force projection. Golden-angle spacing keeps large fan-outs readable.
-function ringPosition(depth: number, index: number): { x: number; y: number } {
-  const radiusPx = 55 * Math.min(0.9 + depth * 0.7, 4.4);
-  const angle = index * 2.399963 + depth * 1.1;
+// Layout adapts to the node count so that 20 nodes and 1000 nodes both fit
+// inside the same canvas without collapsing into an unreadable mass.
+function ringPosition(depth: number, index: number, total: number): { x: number; y: number } {
+  // Per-depth fan-out: base radius scales with sqrt(total) so dense graphs
+  // don't squash their nodes together, but small graphs stay compact.
+  const spread = 38 + Math.sqrt(Math.max(total, 1)) * 4.2;
+  const radiusPx = 55 * Math.min(0.9 + depth * 0.7, 4.4) + spread * Math.max(depth - 1, 0) * 0.18;
+  // Add a per-depth rotational offset so successive rings don't overlap.
+  const angle = index * 2.399963 + depth * 1.1 + depth * 0.13;
   return { x: 300 + Math.cos(angle) * radiusPx, y: 220 + Math.sin(angle) * radiusPx };
 }
 
 // Build the graph from the backend's full transaction graph
 // (nodes/edges traced from the blockchain), not just the attribution path.
-function buildGraph(result: AnalysisResult): { nodes: GraphNode[]; edges: GraphEdge[] } {
+function buildGraph(result: AnalysisResult, timeframe: Timeframe = 'all'): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const backendGraph = result.graph;
   const backendNodes = backendGraph?.nodes ?? [];
   // Pre-compute the set of addresses that lie on the attribution path so we
@@ -84,6 +108,12 @@ function buildGraph(result: AnalysisResult): { nodes: GraphNode[]; edges: GraphE
   const pathAddresses = new Set(
     (result.attribution?.path ?? []).map(a => a.toLowerCase())
   );
+
+  // Timeframe cutoff: filter edges by transaction timestamp. Edges without a
+  // timestamp are kept only when the user picks "All" (we can't bucket them
+  // safely).
+  const cutoff = timeframeCutoff(timeframe);
+
   if (backendNodes.length > 0) {
     const risk = result.risk_assessment?.risk_score ?? 0;
     const confidence = result.attribution ? Math.round(result.attribution.confidence_score) : undefined;
@@ -99,7 +129,7 @@ function buildGraph(result: AnalysisResult): { nodes: GraphNode[]; edges: GraphE
         || pathAddresses.has((node.address ?? '').toLowerCase());
       return {
         id: node.id,
-        position: ringPosition(node.depth, i),
+        position: ringPosition(node.depth, i, backendNodes.length),
         data: {
           address: node.address,
           type,
@@ -113,8 +143,26 @@ function buildGraph(result: AnalysisResult): { nodes: GraphNode[]; edges: GraphE
     });
 
     const nodeIds = new Set(nodes.map(n => n.id));
-    const edges: GraphEdge[] = (backendGraph?.edges ?? [])
-      .filter(edge => nodeIds.has(edge.source) && nodeIds.has(edge.target))
+    const edgesRaw = (backendGraph?.edges ?? []).filter(edge =>
+      nodeIds.has(edge.source) && nodeIds.has(edge.target)
+    );
+    const filteredEdges = edgesRaw.filter(edge => {
+      if (cutoff.sinceMs == null) return true;
+      if (edge.timestamp == null) return cutoff.keepNulls;
+      const t = Date.parse(edge.timestamp);
+      if (Number.isNaN(t)) return cutoff.keepNulls;
+      return t >= cutoff.sinceMs;
+    });
+    // Prune orphan nodes — anything not connected to a remaining edge after the
+    // timeframe cut, except the root wallet (always kept). Without this the
+    // graph fills with isolated nodes that visually merge into a black hole.
+    const referenced = new Set<string>();
+    for (const edge of filteredEdges) { referenced.add(edge.source); referenced.add(edge.target); }
+    const rootNodeId = nodes.find(n => n.data.type === 'suspect')?.id;
+    const visibleNodes = nodes.filter(n => referenced.has(n.id) || n.id === rootNodeId);
+    const visibleIds = new Set(visibleNodes.map(n => n.id));
+    const edges: GraphEdge[] = filteredEdges
+      .filter(edge => visibleIds.has(edge.source) && visibleIds.has(edge.target))
       .map(edge => ({
         id: edge.id,
         source: edge.source,
@@ -123,7 +171,7 @@ function buildGraph(result: AnalysisResult): { nodes: GraphNode[]; edges: GraphE
         onPath: edge.on_attribution_path === true,
       }));
 
-    return { nodes, edges };
+    return { nodes: visibleNodes, edges };
   }
 
   // Fallback for analyses stored before the full graph was persisted:
@@ -221,6 +269,7 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
   const [phase, setPhase] = useState<'loading' | 'processing' | 'ready' | 'failed'>('loading');
   const [error, setError] = useState('');
   const [rerunning, setRerunning] = useState(false);
+  const [timeframe, setTimeframe] = useState<Timeframe>('1mo');
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => { params.then(p => setId(p.id)); }, [params]);
@@ -266,7 +315,10 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
     setRerunning(false);
   };
 
-  const graph = result && phase === 'ready' ? buildGraph(result) : null;
+  const graph = useMemo(
+    () => (result && phase === 'ready' ? buildGraph(result, timeframe) : null),
+    [result, phase, timeframe]
+  );
   const vaspName = phase === 'ready' ? result?.attribution?.vasp_name : undefined;
   const displayWallet = result?.wallet_address ?? id;
 
@@ -279,9 +331,9 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
         <button className="rail-button" aria-label="Export"><Download size={16}/></button>
       </aside>
       <main className="workspace">
-        <section className="column center-column" style={{ gridColumn: '1 / 3' }}>
-          <div className="panel" style={{ height: '100%' }}>
-            <div className="panel-header">
+        <section className="column center-column" style={{ gridColumn: '1 / 3', minWidth: 0, overflow: 'hidden' }}>
+          <div className="panel" style={{ height: '100%', minHeight: 0, overflow: 'hidden' }}>
+            <div className="panel-header" style={{ flexWrap: 'wrap', gap: 6 }}>
               <span className="panel-title">
                 <i className="tick">◆</i> Wallet network
                 <span className="mono" style={{ color: 'var(--ink-3)', textTransform: 'none', letterSpacing: 0 }}>
@@ -298,7 +350,35 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
                   </span>
                 )}
               </span>
-              <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {phase === 'ready' && (
+                  <div
+                    role="group"
+                    aria-label="Timeframe"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 2,
+                      padding: 2,
+                      border: '1px solid var(--line-strong)',
+                      borderRadius: 4,
+                      background: 'var(--bg-2)',
+                    }}
+                  >
+                    {TIMEFRAMES.map(tf => (
+                      <button
+                        key={tf.key}
+                        type="button"
+                        onClick={() => setTimeframe(tf.key)}
+                        className={`mini-button ${timeframe === tf.key ? 'active' : ''}`}
+                        title={tf.key === 'all' ? 'All transactions' : `Last ${tf.label}`}
+                        style={{ height: 22, padding: '0 7px', fontSize: 10 }}
+                      >
+                        {tf.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <button className={`mini-button ${layout === 'force' ? 'active' : ''}`} onClick={() => setLayout('force')}>Force</button>
                 <button className={`mini-button ${layout === 'radial' ? 'active' : ''}`} onClick={() => setLayout('radial')}>Radial</button>
                 <button className={`mini-button ${showLabels ? 'active' : ''}`} onClick={() => setShowLabels(value => !value)}>Labels</button>
