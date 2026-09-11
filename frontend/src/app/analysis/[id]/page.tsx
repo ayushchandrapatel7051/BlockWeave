@@ -68,39 +68,28 @@ const TRACE_STAGES = ['Validating address', 'Fetching transaction history', 'Tra
 const trunc = (addr: string) => (addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr);
 
 // World-space constants — also used by GraphCanvas to position the camera.
-// Origin is the suspect (root). y grows downward to match the canvas texture
-// coordinates used by the existing force layout in GraphCanvas.
+// Origin is the centre of the whole layout. y grows downward to match the
+// canvas texture coordinates used by the existing force layout in GraphCanvas.
 const WORLD_ORIGIN_X = 300;
 const WORLD_ORIGIN_Y = 220;
 
-// Minimum on-screen separation between nodes (in world units, before the
-// forcePosition camera scale of 1/55 px). Below 18px of arc length the node
-// sprites start to visibly overlap.
-const MIN_ARC_PX = 18;
+// Horizontal layered layout: the suspect sits on the left and every BFS depth
+// forms a vertical column to its right, so money flow reads left → right
+// instead of collapsing into one dense centered blob. Values are in the pixel
+// space GraphCanvas' forcePosition divides by 55.
+const COLUMN_GAP_PX = 180;  // horizontal distance between depth columns
+const ROW_GAP_PX = 64;      // vertical distance between nodes inside a column
+const MAX_COLUMN_PX = 760;  // column height budget before wrapping
+const SUB_GAP_PX = 110;     // horizontal distance between wrapped sub-columns
+const NODES_PER_COLUMN = Math.max(1, Math.floor(MAX_COLUMN_PX / ROW_GAP_PX));
 
-// Position the index-th node of a depth layer. The layer may need one or
-// more concentric rings when the layer's population exceeds the first ring's
-// capacity. Ring capacity is derived from the layer's circumference divided
-// by MIN_ARC_PX — never compresses more nodes than it has circumference for.
-function positionInDepth(index: number, depth: number): { x: number; y: number } {
-  if (depth === 0) {
-    return { x: WORLD_ORIGIN_X, y: WORLD_ORIGIN_Y };
-  }
-  const baselineRadius = 60 + depth * 70;
-  const ringWidth = 55;
-  // First-ring capacity (smallest). Slightly conservative.
-  const firstCapacity = Math.max(8, Math.floor((2 * Math.PI * baselineRadius) / MIN_ARC_PX));
-  const ringIndex = Math.floor(index / Math.max(firstCapacity, 1));
-  const indexInRing = index - ringIndex * firstCapacity;
-  const radius = baselineRadius + ringIndex * ringWidth;
-  // Offset each successive ring rotationally so its slots fall between the
-  // previous ring's slots — better packing when a layer spans >1 ring.
-  const ringOffset = ringIndex * 0.5;
-  const angle = (indexInRing / Math.max(firstCapacity, 1)) * Math.PI * 2 + ringOffset;
-  return {
-    x: WORLD_ORIGIN_X + Math.cos(angle) * radius,
-    y: WORLD_ORIGIN_Y + Math.sin(angle) * radius,
-  };
+// Slot of the index-th node inside its depth layer. Layers taller than
+// MAX_COLUMN_PX wrap into extra sub-columns placed to the right.
+function positionInLayer(index: number, layerCount: number): { row: number; subColumn: number; subColumnCount: number } {
+  const subColumn = Math.floor(index / NODES_PER_COLUMN);
+  const row = index - subColumn * NODES_PER_COLUMN;
+  const subColumnCount = Math.max(1, Math.min(NODES_PER_COLUMN, layerCount - subColumn * NODES_PER_COLUMN));
+  return { row, subColumn, subColumnCount };
 }
 
 // Build the graph from the backend's full transaction graph
@@ -123,16 +112,47 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
   if (backendNodes.length > 0) {
     const risk = result.risk_assessment?.risk_score ?? 0;
     const confidence = result.attribution ? Math.round(result.attribution.confidence_score) : undefined;
+    const rootNodeId = backendNodes.find(n => n.type === 'root')?.id ?? null;
 
-    // Group raw backend nodes by depth — we'll compute positions per layer
-    // so each layer gets its own concentric ring(s) with enough circumference.
+    // Filter edges (endpoints + timeframe) first, then prune every node left
+    // without an edge (root always stays). Positions are computed only for
+    // surviving nodes so columns stay centred after pruning.
+    const backendIds = new Set(backendNodes.map(n => n.id));
+    const withinTimeframe = (edge: BackendGraphEdge) => {
+      if (cutoff.sinceMs == null) return true;
+      if (edge.timestamp == null) return cutoff.keepNulls;
+      const t = Date.parse(edge.timestamp);
+      if (Number.isNaN(t)) return cutoff.keepNulls;
+      return t >= cutoff.sinceMs;
+    };
+    const filteredEdges = (backendGraph?.edges ?? []).filter(edge =>
+      backendIds.has(edge.source) && backendIds.has(edge.target) && withinTimeframe(edge)
+    );
+    const referenced = new Set<string>();
+    for (const edge of filteredEdges) { referenced.add(edge.source); referenced.add(edge.target); }
+    const visibleBackend = backendNodes.filter(n => referenced.has(n.id) || n.id === rootNodeId);
+
+    // Group surviving nodes by depth — each depth forms its own vertical
+    // column (plus wrapped sub-columns when a layer is too tall).
     const byDepth = new Map<number, BackendGraphNode[]>();
-    for (const node of backendNodes) {
+    for (const node of visibleBackend) {
       const d = Math.max(0, node.depth ?? 0);
       if (!byDepth.has(d)) byDepth.set(d, []);
       byDepth.get(d)!.push(node);
     }
     const depthKeys = Array.from(byDepth.keys()).sort((a, b) => a - b);
+
+    // Horizontal placement per depth: each depth column starts COLUMN_GAP_PX
+    // right of the previous depth's last sub-column, and the whole span is
+    // centred on the origin so the camera fit doesn't waste half the view.
+    const columnBaseX = new Map<number, number>();
+    let totalWidth = 0;
+    for (const depth of depthKeys) {
+      const subColumns = Math.max(1, Math.ceil(byDepth.get(depth)!.length / NODES_PER_COLUMN));
+      columnBaseX.set(depth, totalWidth);
+      totalWidth += (subColumns - 1) * SUB_GAP_PX + COLUMN_GAP_PX;
+    }
+    totalWidth -= COLUMN_GAP_PX;
 
     const nodes: GraphNode[] = [];
     for (const depth of depthKeys) {
@@ -143,9 +163,13 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
         const type: GraphNodeData['type'] = isRoot ? 'suspect' : isVasp ? 'vasp' : 'intermediary';
         const onPath = node.on_attribution_path === true
           || pathAddresses.has((node.address ?? '').toLowerCase());
+        const { row, subColumn, subColumnCount } = positionInLayer(i, layer.length);
         nodes.push({
           id: node.id,
-          position: positionInDepth(i, depth),
+          position: {
+            x: WORLD_ORIGIN_X + columnBaseX.get(depth)! + subColumn * SUB_GAP_PX - totalWidth / 2,
+            y: WORLD_ORIGIN_Y + (row - (subColumnCount - 1) / 2) * ROW_GAP_PX,
+          },
           data: {
             address: node.address,
             type,
@@ -159,36 +183,15 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
       });
     }
 
-    const nodeIds = new Set(nodes.map(n => n.id));
-    const edgesRaw = (backendGraph?.edges ?? []).filter(edge =>
-      nodeIds.has(edge.source) && nodeIds.has(edge.target)
-    );
-    const filteredEdges = edgesRaw.filter(edge => {
-      if (cutoff.sinceMs == null) return true;
-      if (edge.timestamp == null) return cutoff.keepNulls;
-      const t = Date.parse(edge.timestamp);
-      if (Number.isNaN(t)) return cutoff.keepNulls;
-      return t >= cutoff.sinceMs;
-    });
-    // Prune orphan nodes — anything not connected to a remaining edge after the
-    // timeframe cut, except the root wallet (always kept). Without this the
-    // graph fills with isolated nodes that visually merge into a black hole.
-    const referenced = new Set<string>();
-    for (const edge of filteredEdges) { referenced.add(edge.source); referenced.add(edge.target); }
-    const rootNodeId = nodes.find(n => n.data.type === 'suspect')?.id;
-    const visibleNodes = nodes.filter(n => referenced.has(n.id) || n.id === rootNodeId);
-    const visibleIds = new Set(visibleNodes.map(n => n.id));
-    const edges: GraphEdge[] = filteredEdges
-      .filter(edge => visibleIds.has(edge.source) && visibleIds.has(edge.target))
-      .map(edge => ({
-        id: edge.id,
-        source: edge.source,
-        target: edge.target,
-        color: edge.on_attribution_path ? '#57c78a' : edge.source === result.wallet_address?.toLowerCase() ? '#f5a524' : '#4e5966',
-        onPath: edge.on_attribution_path === true,
-      }));
+    const edges: GraphEdge[] = filteredEdges.map(edge => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      color: edge.on_attribution_path ? '#57c78a' : edge.source === result.wallet_address?.toLowerCase() ? '#f5a524' : '#4e5966',
+      onPath: edge.on_attribution_path === true,
+    }));
 
-    return { nodes: visibleNodes, edges };
+    return { nodes, edges };
   }
 
   // Fallback for analyses stored before the full graph was persisted:

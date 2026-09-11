@@ -92,64 +92,32 @@ function makeTexture(draw: (ctx: CanvasRenderingContext2D) => void, w = 256, h =
 function drawShape(ctx: CanvasRenderingContext2D, type: string, active: boolean) {
   const cx = 128, cy = 128;
   const color = COLORS[type] ?? COLORS.unknown;
-  const glowAlpha = active ? 0.65 : type === 'suspect' || type === 'mixer' ? 0.42 : 0.32;
-  const glowRadius = type === 'suspect' ? 124 : 105;
+  const radius = 100;
 
-  // Atmospheric diffused outer aura
-  const glow = ctx.createRadialGradient(cx, cy, 16, cx, cy, glowRadius);
-  glow.addColorStop(0, hexA(color, glowAlpha));
-  glow.addColorStop(0.35, hexA(color, glowAlpha * 0.45));
-  glow.addColorStop(0.7, hexA(color, glowAlpha * 0.12));
-  glow.addColorStop(1, hexA(color, 0));
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, 256, 256);
-
-  // Ethereal Translucent Luminous Nebula Body
-  const sphereRadius = type === 'suspect' ? 52 : 46;
-  const sphereGrad = ctx.createRadialGradient(
-    cx - sphereRadius * 0.32,
-    cy - sphereRadius * 0.32,
-    sphereRadius * 0.05,
-    cx,
-    cy,
-    sphereRadius
-  );
-  sphereGrad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
-  sphereGrad.addColorStop(0.18, hexA(color, 0.85));
-  sphereGrad.addColorStop(0.5, hexA(color, 0.55));
-  sphereGrad.addColorStop(0.82, hexA(color, 0.25));
-  sphereGrad.addColorStop(1.0, hexA(color, 0.08));
-
-  ctx.fillStyle = sphereGrad;
+  // Solid flat disc — no glow, no glossy highlight
+  ctx.fillStyle = color;
   ctx.beginPath();
-  ctx.arc(cx, cy, sphereRadius, 0, Math.PI * 2);
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   ctx.fill();
 
-  // Inner Frosted Core
-  const innerCore = ctx.createRadialGradient(cx, cy, 0, cx, cy, sphereRadius * 0.75);
-  innerCore.addColorStop(0, 'rgba(255, 255, 255, 0.35)');
-  innerCore.addColorStop(0.5, hexA(color, 0.22));
-  innerCore.addColorStop(1, hexA(color, 0.0));
-  ctx.fillStyle = innerCore;
-  ctx.beginPath();
-  ctx.arc(cx, cy, sphereRadius * 0.75, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Soft Rim
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-  ctx.lineWidth = 1.8;
+  // Dark edge so overlapping discs still separate visually
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+  ctx.lineWidth = 3;
   ctx.stroke();
 
   // Selection ring / suspect halo
   if (active || type === 'suspect') {
     ctx.strokeStyle = active ? '#ffffff' : hexA(color, 0.9);
-    ctx.lineWidth = active ? 4 : 2.5;
+    ctx.lineWidth = active ? 5 : 3.5;
     ctx.beginPath();
-    ctx.arc(cx, cy, sphereRadius + (active ? 7 : 5), 0, Math.PI * 2);
+    ctx.arc(cx, cy, radius + (active ? 9 : 6), 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  // Draw inner vector icons
+  // Draw inner vector icons (scaled up to match the solid disc)
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(1.9, 1.9);
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 2.0;
@@ -159,17 +127,17 @@ function drawShape(ctx: CanvasRenderingContext2D, type: string, active: boolean)
   if (type === 'vasp') {
     // Bank icon
     ctx.beginPath();
-    ctx.moveTo(cx - 16, cy - 4);
-    ctx.lineTo(cx, cy - 18);
-    ctx.lineTo(cx + 16, cy - 4);
+    ctx.moveTo(-16, -4);
+    ctx.lineTo(0, -18);
+    ctx.lineTo(16, -4);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillRect(cx - 17, cy - 3, 34, 3);
-    ctx.fillRect(cx - 18, cy + 12, 36, 4);
+    ctx.fillRect(-17, -3, 34, 3);
+    ctx.fillRect(-18, 12, 36, 4);
 
     [-12, -2, 8].forEach(colX => {
-      ctx.fillRect(cx + colX, cy + 1, 4, 10);
+      ctx.fillRect(colX, 1, 4, 10);
     });
   } else if (type === 'mixer') {
     // Swirl icon
@@ -179,8 +147,8 @@ function drawShape(ctx: CanvasRenderingContext2D, type: string, active: boolean)
       for (let t = 0; t <= 1; t += 0.1) {
         const r = 16 * (0.2 + 0.65 * t);
         const angle = startAngle + t * Math.PI * 1.25;
-        const px = cx + r * Math.cos(angle);
-        const py = cy + r * Math.sin(angle);
+        const px = r * Math.cos(angle);
+        const py = r * Math.sin(angle);
         if (t === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       }
@@ -191,25 +159,26 @@ function drawShape(ctx: CanvasRenderingContext2D, type: string, active: boolean)
     const w = 24;
     const h = 17;
     ctx.beginPath();
-    roundRectPath(ctx, cx - w / 2, cy - h / 2, w, h, 3);
+    roundRectPath(ctx, -w / 2, -h / 2, w, h, 3);
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(cx - w / 2, cy - 3);
-    ctx.lineTo(cx + 1, cy - 3);
+    ctx.moveTo(-w / 2, -3);
+    ctx.lineTo(1, -3);
     ctx.stroke();
 
     ctx.beginPath();
-    roundRectPath(ctx, cx + w / 2 - 8, cy - 4, 8, 8, 2);
+    roundRectPath(ctx, w / 2 - 8, -4, 8, 8, 2);
     ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
     ctx.fill();
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(cx + w / 2 - 4, cy, 1.4, 0, Math.PI * 2);
+    ctx.arc(w / 2 - 4, 0, 1.4, 0, Math.PI * 2);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
   }
+  ctx.restore();
 }
 
 let shapeCache: Record<string, [THREE.Texture, THREE.Texture]> | null = null;
@@ -233,7 +202,7 @@ function ringTexture(type: string) {
       const color = COLORS[type] ?? COLORS.unknown;
       ctx.strokeStyle = hexA(color, 0.9);
       ctx.lineWidth = 6;
-      ctx.beginPath(); ctx.arc(128, 128, 64, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(128, 128, 108, 0, Math.PI * 2); ctx.stroke();
     });
   }
   return ringCache[type];
@@ -259,35 +228,37 @@ function forcePosition(node: GraphNode) {
   return new THREE.Vector3((node.position.x - 300) / 55, -(node.position.y - 220) / 55, 0);
 }
 
-// Pixel → world scale used by forcePosition. Defined here so the camera
-// math can reason about the same conversion the sprites use.
-const PX_PER_WORLD = 55;
-
-// Compute the bounding radius (in world units) of all node positions, with a
-// small node-sprite margin so sprites aren't clipped at the edge of view.
-function nodeBoundsRadius(nodes: GraphNode[], layoutPositions: Map<string, THREE.Vector3> | null) {
-  let maxR = 0;
+// Compute the world-space bounding box (half-extents) of all node positions,
+// with a margin so sprites and their labels aren't clipped at the view edge.
+interface GraphBounds { halfWidth: number; halfHeight: number; }
+function nodeBounds(nodes: GraphNode[], layoutPositions: Map<string, THREE.Vector3> | null): GraphBounds {
+  let maxX = 0, maxY = 0;
   for (const node of nodes) {
     const pos = layoutPositions?.get(node.id) ?? forcePosition(node);
-    const r = Math.sqrt(pos.x * pos.x + pos.y * pos.y);
-    if (r > maxR) maxR = r;
+    const ax = Math.abs(pos.x), ay = Math.abs(pos.y);
+    if (ax > maxX) maxX = ax;
+    if (ay > maxY) maxY = ay;
   }
-  return maxR + 0.6; // half-sprite margin
+  return { halfWidth: maxX + 0.9, halfHeight: maxY + 0.9 };
 }
 
-// Camera distance needed to fit a sphere of radius `r` inside a 45° FOV with
-// `padding` of extra room around it. With aspect < 1 (tall container) the
-// vertical FOV is the binding constraint.
-function cameraDistanceFor(radius: number, aspect: number, padding = 1.18) {
+// Camera distance needed to fit the graph box inside a 45° FOV viewport with
+// `padding` of extra room. Fits the actual box (not a bounding sphere) so
+// wide horizontal layouts fill the view instead of shrinking to their corner
+// radius with huge empty margins top and bottom.
+function cameraDistanceFor(bounds: GraphBounds, aspect: number, padding = 1.12) {
   const vFov = (45 * Math.PI) / 180;
-  // Vertical fit
-  const distV = radius / Math.tan(vFov / 2);
-  // Horizontal fit — wider aspect = larger distance (never shrinks below vertical)
-  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
-  const distH = aspect >= 1 ? radius / Math.tan(hFov / 2) : 0;
-  const distance = Math.max(distV, distH) * padding;
-  return Math.max(6, distance);
+  const halfV = Math.tan(vFov / 2);
+  const halfH = halfV * aspect;
+  const distV = bounds.halfHeight / halfV;
+  const distH = bounds.halfWidth / halfH;
+  return Math.max(6, Math.max(distV, distH) * padding);
 }
+
+// Radial layout spacing (world units). Rings are sized so adjacent nodes on
+// the same ring keep at least RING_ARC of arc length between them.
+const RING_ARC = 1.6;
+const RING_GAP = 1.7; // radial distance between rings / depth bands
 
 function radialPositions(nodes: GraphNode[], edges: GraphEdge[]) {
   const adjacency = new Map<string, Set<string>>();
@@ -306,15 +277,55 @@ function radialPositions(nodes: GraphNode[], edges: GraphEdge[]) {
       if (!depth.has(neighbor)) { depth.set(neighbor, depth.get(current)! + 1); queue.push(neighbor); }
     }
   }
-  const counters = new Map<number, number>();
-  const positions = new Map<string, THREE.Vector3>();
+
+  // Population per depth (root excluded — it sits at the centre).
+  const counts = new Map<number, number>();
   for (const node of nodes) {
-    if (node.id === root.id) { positions.set(node.id, new THREE.Vector3(0, 0, 0)); continue; }
+    if (node.id === root.id) continue;
+    const d = depth.get(node.id) ?? 3;
+    counts.set(d, (counts.get(d) ?? 0) + 1);
+  }
+
+  // Pre-compute rings per depth: capacity grows with circumference, so a
+  // dense layer fans out across several concentric rings instead of clumping
+  // onto one. Each depth band starts outside the previous band's outermost
+  // ring so bands never overlap.
+  const ringsByDepth = new Map<number, Array<{ radius: number; capacity: number }>>();
+  let outerRadius = 0;
+  for (const d of Array.from(counts.keys()).sort((a, b) => a - b)) {
+    let remaining = counts.get(d)!;
+    let radius = Math.max(outerRadius + RING_GAP, 1.3);
+    const rings: Array<{ radius: number; capacity: number }> = [];
+    while (remaining > 0) {
+      const capacity = Math.min(remaining, Math.max(6, Math.floor((2 * Math.PI * radius) / RING_ARC)));
+      rings.push({ radius, capacity });
+      remaining -= capacity;
+      radius += RING_GAP;
+    }
+    ringsByDepth.set(d, rings);
+    outerRadius = rings[rings.length - 1].radius;
+  }
+
+  const counters = new Map<number, number>();
+  const positions = new Map<string, THREE.Vector3>([[root.id, new THREE.Vector3(0, 0, 0)]]);
+  for (const node of nodes) {
+    if (node.id === root.id) continue;
     const d = depth.get(node.id) ?? 3;
     const i = counters.get(d) ?? 0; counters.set(d, i + 1);
-    const radius = 1.05 + d * 1.15;
-    const angle = i * 2.399963 + d * 1.1;
-    positions.set(node.id, new THREE.Vector3(Math.cos(angle) * radius, Math.sin(angle) * radius, (i % 3) * 0.22 - 0.22));
+    // Locate this node's ring and slot within its depth band.
+    const rings = ringsByDepth.get(d)!;
+    let ringIndex = 0, indexInRing = i;
+    while (ringIndex < rings.length - 1 && indexInRing >= rings[ringIndex].capacity) {
+      indexInRing -= rings[ringIndex].capacity;
+      ringIndex++;
+    }
+    const ring = rings[ringIndex];
+    const angle = (indexInRing / ring.capacity) * Math.PI * 2 + ringIndex * 0.7 + d * 1.1;
+    positions.set(node.id, new THREE.Vector3(
+      Math.cos(angle) * ring.radius,
+      Math.sin(angle) * ring.radius,
+      (i % 3) * 0.22 - 0.22
+    ));
   }
   return positions;
 }
@@ -360,7 +371,7 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     // node positions rather than guessing. For radial layout this is the
     // in-canvas radial position map; for force it's derived per-node.
     const layoutPositions = layout === 'radial' ? radialPositions(nodes, edges) : null;
-    const boundsRadius = nodeBoundsRadius(nodes, layoutPositions);
+    const bounds = nodeBounds(nodes, layoutPositions);
     // Width/aspect read from the actual DOM container — keeps the network
     // centred inside the left graph panel only, not the whole page.
     const containerWidth = mount.clientWidth || 1;
@@ -374,11 +385,10 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     // Adaptive edge / glow opacity: drop default opacity as the graph grows.
     const edgeFactor = Math.max(0.55, 1 - Math.log10(Math.max(nodeCount, 1)) * 0.12);
 
-    const initialDistance = cameraDistanceFor(boundsRadius, aspect);
-    const fogNear = Math.max(initialDistance - 4, 2);
-    const fogFar = initialDistance + 22;
-    scene.fog = new THREE.Fog(0x0a0d10, fogNear, fogFar);
-    const camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 200);
+    // No scene fog — distance fog fades nodes into the background once the
+    // user zooms out past fogFar, which reads as "nodes disappearing".
+    const initialDistance = cameraDistanceFor(bounds, aspect);
+    const camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 400);
     camera.position.set(0, 0, initialDistance);
     camera.lookAt(0, 0, 0);
     cameraRef.current = camera;
@@ -396,7 +406,8 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     controls.maxDistance = Math.max(35, initialDistance * 1.8);
     controlsRef.current = controls;
 
-    const grid = new THREE.GridHelper(Math.max(48, boundsRadius * PX_PER_WORLD * 1.4), 36, 0x1c232a, 0x11161b);
+    const gridExtent = Math.max(48, Math.max(bounds.halfWidth, bounds.halfHeight) * 2.8);
+    const grid = new THREE.GridHelper(gridExtent, 36, 0x1c232a, 0x11161b);
     grid.rotation.x = Math.PI / 2;
     grid.position.z = -0.9;
     scene.add(grid);
@@ -560,7 +571,10 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     const resize = () => {
       const width = mount.clientWidth || 1;
       const height = mount.clientHeight || 1;
-      renderer.setSize(width, height, false);
+      // updateStyle must stay true: with false the canvas keeps its
+      // pixel-ratio-scaled attribute size in CSS pixels (2x the container on
+      // retina), overflows the panel and clips the right side of the graph.
+      renderer.setSize(width, height);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
@@ -701,9 +715,9 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     // Refit the camera using the actual node bounding box and the current
     // container aspect. Centers the network back inside the left panel.
     const positions = layout === 'radial' ? radialPositions(nodes, edges) : null;
-    const boundsRadius = nodeBoundsRadius(nodes, positions);
+    const bounds = nodeBounds(nodes, positions);
     const aspect = cam.aspect || 1;
-    const resetDistance = cameraDistanceFor(boundsRadius, aspect);
+    const resetDistance = cameraDistanceFor(bounds, aspect);
     cam.position.set(0, 0, resetDistance);
     cam.lookAt(0, 0, 0);
     controls.target.set(0, 0, 0);
