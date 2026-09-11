@@ -1,12 +1,13 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-import { ArrowLeft, Bell, CircleHelp, Download, Network, Search, Share2, TriangleAlert, RotateCw, Activity } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { ArrowLeft, Bell, CircleCheck, CircleHelp, Download, Network, Search, Share2, TriangleAlert, RotateCw, Activity } from 'lucide-react';
 import type { GraphNode, GraphEdge, GraphLayout, GraphNodeData } from '@/components/graph/GraphCanvas';
 import RightPanel from '@/components/panels/RightPanel';
-import apiClient from '@/lib/api';
+import apiClient, { type CaseRecord } from '@/lib/api';
 import dynamic from 'next/dynamic';
+import CreateCaseModal from '@/components/cases/CreateCaseModal';
 import { DEFAULT_TIMEFRAME, TIMEFRAMES, isTimeframe, timeframeCutoff, type Timeframe } from '@/lib/timeframe';
 
 const GraphCanvas = dynamic(() => import('@/components/graph/GraphCanvas'), {
@@ -281,6 +282,7 @@ function Header({ id }: { id: string }) {
 }
 
 export default function AnalysisPage({ params }: { params: Promise<{ id: string }> }) {
+  const router = useRouter();
   const searchParams = useSearchParams();
   // Initial timeframe comes from the wallet-entry page's selector via
   // ?timeframe=… query param. Falls back to the project's default ('1mo')
@@ -299,6 +301,14 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
   const [rerunning, setRerunning] = useState(false);
   const [timeframe, setTimeframe] = useState<Timeframe>(initialTimeframe);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Case-creation state. The modal opens when the user clicks "Create Case"
+  // next to the wallet address. Once the backend confirms, we briefly
+  // surface a success toast with a link into the case so the user can jump
+  // straight to it.
+  const [createCaseOpen, setCreateCaseOpen] = useState(false);
+  const [savedCase, setSavedCase] = useState<CaseRecord | null>(null);
+  const [savedCaseNotice, setSavedCaseNotice] = useState<string | null>(null);
 
   useEffect(() => { params.then(p => setId(p.id)); }, [params]);
 
@@ -386,6 +396,7 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
                   </span>
                 )}
               </span>
+
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 {phase === 'ready' && (
                   <div
@@ -444,7 +455,14 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
           </div>
         </section>
         <section className="column right-column" style={{ gridColumn: '3 / 4' }}>
-          <RightPanel selectedNode={selected} analysis={phase === 'ready' ? result : null} phase={phase} vaspFound={Boolean(vaspName)}/>
+          <RightPanel
+            selectedNode={selected}
+            analysis={phase === 'ready' ? result : null}
+            phase={phase}
+            vaspFound={Boolean(vaspName)}
+            onCreateCase={() => setCreateCaseOpen(true)}
+            caseSaved={Boolean(savedCase)}
+          />
         </section>
       </main>
       <footer className="status-bar mono">
@@ -456,6 +474,57 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
           <span><Share2 size={10}/> READY</span>
         </div>
       </footer>
+
+      <CreateCaseModal
+        open={createCaseOpen}
+        analysisId={phase === 'ready' ? id : null}
+        walletAddress={result?.wallet_address ?? null}
+        timeframe={timeframe}
+        onClose={() => setCreateCaseOpen(false)}
+        onCreated={(caseRecord, alreadyExists) => {
+          setSavedCase(caseRecord);
+          setCreateCaseOpen(false);
+          setSavedCaseNotice(
+            alreadyExists
+              ? `This analysis is already linked to case ${caseRecord.case_number}.`
+              : `Case ${caseRecord.case_number} saved.`
+          );
+          // Auto-clear the toast so it doesn't linger if the user keeps working.
+          setTimeout(() => setSavedCaseNotice(null), 6000);
+        }}
+      />
+
+      {savedCaseNotice && savedCase && (
+        <div
+          role="status"
+          onClick={() => router.push(`/cases?focus=${savedCase.id}`)}
+          style={{
+            position: 'fixed',
+            right: 24,
+            bottom: 36,
+            zIndex: 55,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '10px 14px',
+            background: 'rgba(34, 211, 138, .12)',
+            border: '1px solid rgba(34, 211, 138, .45)',
+            borderRadius: 6,
+            color: 'var(--good)',
+            fontSize: 12,
+            fontWeight: 600,
+            cursor: 'pointer',
+            boxShadow: '0 10px 30px rgba(0,0,0,.45)',
+          }}
+          title="View in Cases page"
+        >
+          <CircleCheck size={14} />
+          <span>{savedCaseNotice}</span>
+          <span style={{ marginLeft: 4, color: 'var(--ink-0)', textDecoration: 'underline' }}>
+            View
+          </span>
+        </div>
+      )}
     </div>
   );
 }

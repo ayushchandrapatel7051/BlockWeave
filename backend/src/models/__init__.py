@@ -46,9 +46,23 @@ class Case(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+    # Wallet-investigation fields captured when the case is created from an
+    # analysis. The analysis itself is referenced via primary_analysis_id and
+    # Analysis.case_id, so the graph can be reopened later.
+    owner_name = Column(String(255), nullable=True)
+    wallet_address = Column(String(255), nullable=True, index=True)
+    chain = Column(String(50), nullable=True)
+    timeframe = Column(String(20), nullable=True)  # 15d, 1mo, 1yr, 2yr, all
+    primary_analysis_id = Column(
+        UUID(as_uuid=True), ForeignKey("analyses.id", use_alter=True), nullable=True
+    )
+
     # Relationships
     creator = relationship("User", back_populates="cases", foreign_keys=[created_by])
-    analyses = relationship("Analysis", back_populates="case")
+    # Two FK paths link cases↔analyses (analyses.case_id and
+    # cases.primary_analysis_id), so every relationship must name its FK.
+    analyses = relationship("Analysis", back_populates="case", foreign_keys="Analysis.case_id")
+    primary_analysis = relationship("Analysis", foreign_keys="Case.primary_analysis_id")
 
 
 class Analysis(Base):
@@ -92,7 +106,7 @@ class Analysis(Base):
     error_message = Column(Text, nullable=True)
 
     # Relationships
-    case = relationship("Case", back_populates="analyses")
+    case = relationship("Case", back_populates="analyses", foreign_keys=[case_id])
     user = relationship("User", back_populates="analyses")
 
 

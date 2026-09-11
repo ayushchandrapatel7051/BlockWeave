@@ -40,6 +40,9 @@ MIGRATION_SIGNATURES = [
     ("683cc89d5f63", None),  # base migration — any core table proves it
     # a1b2c3d4e5f6 added analyses.graph_data
     ("a1b2c3d4e5f6", ("analyses", "graph_data")),
+    # c3d4e5f6a7b8 added cases.owner_name/wallet_address/chain/timeframe/
+    # primary_analysis_id
+    ("c3d4e5f6a7b8", ("cases", "owner_name")),
 ]
 
 CORE_TABLES = ("users", "cases", "analyses", "vasp_clusters", "sanctioned_addresses")

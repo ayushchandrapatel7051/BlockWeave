@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { Copy, ExternalLink, ShieldAlert, WalletCards, Building2 } from 'lucide-react';
+import { Briefcase, CircleCheck, Copy, ExternalLink, ShieldAlert, WalletCards, Building2 } from 'lucide-react';
 import type { GraphNode } from '@/components/graph/GraphCanvas';
 
 interface Analysis {
@@ -23,11 +23,13 @@ interface Props {
   analysis?: Analysis | null;
   phase?: string;
   vaspFound?: boolean;
+  onCreateCase?: () => void;
+  caseSaved?: boolean;
 }
 
 const trunc = (addr: string) => (addr.length > 14 ? `${addr.slice(0, 8)}...${addr.slice(-6)}` : addr);
 
-export default function RightPanel({ selectedNode, analysis, phase = 'ready', vaspFound }: Props) {
+export default function RightPanel({ selectedNode, analysis, phase = 'ready', vaspFound, onCreateCase, caseSaved }: Props) {
   const [tab, setTab] = useState('overview');
   const [copied, setCopied] = useState(false);
 
@@ -96,6 +98,48 @@ export default function RightPanel({ selectedNode, analysis, phase = 'ready', va
                   </div>
                 )}
             </div>
+
+            {onCreateCase && phase === 'ready' && (
+              <button
+                type="button"
+                onClick={onCreateCase}
+                title="Save this investigation as a case"
+                style={{
+                  marginTop: 12,
+                  width: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 7,
+                  minHeight: 74,
+                  padding: '14px 12px',
+                  background: caseSaved ? 'rgba(87, 199, 138, .07)' : 'var(--bg-2)',
+                  border: `1px solid ${caseSaved ? 'rgba(87, 199, 138, .45)' : 'var(--line-strong)'}`,
+                  borderRadius: 5,
+                  color: caseSaved ? 'var(--good)' : 'var(--ink-1)',
+                  cursor: 'pointer',
+                  transition: 'border-color .15s, color .15s, background .15s',
+                }}
+              >
+                {caseSaved ? <CircleCheck size={18} /> : <Briefcase size={18} />}
+                <span
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 700,
+                    letterSpacing: '.08em',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  {caseSaved ? 'Saved as case' : 'Create Case'}
+                </span>
+                {!caseSaved && (
+                  <span style={{ fontSize: 9, color: 'var(--ink-3)', letterSpacing: 0, textTransform: 'none' }}>
+                    Save wallet, graph &amp; risk data
+                  </span>
+                )}
+              </button>
+            )}
           </>
         )}
 
