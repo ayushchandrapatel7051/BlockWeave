@@ -2,7 +2,7 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install system dependencies
+# Install system dependencies (including Java 17 JRE for PySpark)
 RUN apt-get update && apt-get install -y \
     gcc \
     g++ \
@@ -11,7 +11,13 @@ RUN apt-get update && apt-get install -y \
     libffi-dev \
     curl \
     postgresql-client \
+    openjdk-17-jre-headless \
+    procps \
     && rm -rf /var/lib/apt/lists/*
+
+ENV JAVA_HOME=/usr/lib/jvm/default-java
+ENV PYSPARK_PYTHON=python3
+ENV PYSPARK_DRIVER_PYTHON=python3
 
 # Copy requirements
 COPY requirements.txt .

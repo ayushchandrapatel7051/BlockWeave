@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
-import { Copy, ExternalLink, ShieldAlert, WalletCards, Building2 } from 'lucide-react';
+import { Briefcase, CircleCheck, Copy, Cpu, ExternalLink, ShieldAlert, WalletCards, Building2 } from 'lucide-react';
 import type { GraphNode } from '@/components/graph/GraphCanvas';
+import type { WalletMLIntelligence } from '@/lib/api';
 
 interface Analysis {
   wallet_address: string;
@@ -15,7 +16,32 @@ interface Analysis {
   risk_assessment?: {
     risk_score: number; risk_level: string;
     risk_factors?: Array<{ type?: string; score?: number; severity?: string; description?: string }>;
+    ml_anomaly_score?: number | null;
+    supervised_risk_probability?: number | null;
+    supervised_model_available?: boolean;
+    supervised_probability_reliable?: boolean;
+    known_risk_match?: boolean;
+    known_risk_evidence?: {
+      matched?: boolean;
+      entity_name?: string | null;
+      sanction_type?: string | null;
+      description?: string | null;
+      source?: string | null;
+    } | null;
+    evidence_quality?: string | null;
+    data_completeness?: number | null;
+    behavioral_attributions?: Array<{
+      feature: string; value?: number; contribution: number;
+      direction?: 'increases_risk' | 'decreases_risk';
+    }>;
+    graph_features?: {
+      risky_neighbor_count?: number | null;
+      min_hop_to_risky_address?: number | null;
+      two_hop_unique_addresses?: number | null;
+    } | null;
+    score_breakdown?: Record<string, unknown>;
   } | null;
+  ml_intelligence?: WalletMLIntelligence | null;
 }
 
 interface Props {
@@ -23,11 +49,13 @@ interface Props {
   analysis?: Analysis | null;
   phase?: string;
   vaspFound?: boolean;
+  onCreateCase?: () => void;
+  caseSaved?: boolean;
 }
 
 const trunc = (addr: string) => (addr.length > 14 ? `${addr.slice(0, 8)}...${addr.slice(-6)}` : addr);
 
-export default function RightPanel({ selectedNode, analysis, phase = 'ready', vaspFound }: Props) {
+export default function RightPanel({ selectedNode, analysis, phase = 'ready', vaspFound, onCreateCase, caseSaved }: Props) {
   const [tab, setTab] = useState('overview');
   const [copied, setCopied] = useState(false);
 
@@ -36,6 +64,13 @@ export default function RightPanel({ selectedNode, analysis, phase = 'ready', va
   const risk = analysis?.risk_assessment?.risk_score ?? data?.risk ?? 0;
   const riskColor = risk >= 80 ? 'var(--crit)' : risk >= 60 ? 'var(--warn)' : risk >= 40 ? 'var(--info)' : 'var(--good)';
   const factors = analysis?.risk_assessment?.risk_factors ?? [];
+  const attributions = analysis?.risk_assessment?.behavioral_attributions ?? [];
+  const supervised = analysis?.risk_assessment?.supervised_risk_probability ?? null;
+  const supervisedAvailable = analysis?.risk_assessment?.supervised_model_available ?? false;
+  const anomaly = analysis?.risk_assessment?.ml_anomaly_score ?? null;
+  const evidenceQuality = analysis?.risk_assessment?.evidence_quality ?? null;
+  const completeness = analysis?.risk_assessment?.data_completeness ?? null;
+  const hasModelSignal = supervisedAvailable || anomaly !== null;
 
   const copyAddress = async (address: string) => {
     try { await navigator.clipboard.writeText(address); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard unavailable */ }
@@ -96,6 +131,48 @@ export default function RightPanel({ selectedNode, analysis, phase = 'ready', va
                   </div>
                 )}
             </div>
+
+            {onCreateCase && phase === 'ready' && (
+              <button
+                type="button"
+                onClick={onCreateCase}
+                title="Save this investigation as a case"
+                style={{
+                  marginTop: 12,
+                  width: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 7,
+                  minHeight: 74,
+                  padding: '14px 12px',
+                  background: caseSaved ? 'rgba(87, 199, 138, .07)' : 'var(--bg-2)',
+                  border: `1px solid ${caseSaved ? 'rgba(87, 199, 138, .45)' : 'var(--line-strong)'}`,
+                  borderRadius: 5,
+                  color: caseSaved ? 'var(--good)' : 'var(--ink-1)',
+                  cursor: 'pointer',
+                  transition: 'border-color .15s, color .15s, background .15s',
+                }}
+              >
+                {caseSaved ? <CircleCheck size={18} /> : <Briefcase size={18} />}
+                <span
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 700,
+                    letterSpacing: '.08em',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  {caseSaved ? 'Saved as case' : 'Create Case'}
+                </span>
+                {!caseSaved && (
+                  <span style={{ fontSize: 9, color: 'var(--ink-3)', letterSpacing: 0, textTransform: 'none' }}>
+                    Save wallet, graph &amp; risk data
+                  </span>
+                )}
+              </button>
+            )}
           </>
         )}
 
@@ -121,6 +198,30 @@ export default function RightPanel({ selectedNode, analysis, phase = 'ready', va
         {tab === 'risk' && (
           <>
             <div className="panel-title" style={{ marginBottom: 10 }}><ShieldAlert size={14} color="var(--crit)"/> Risk assessment</div>
+            {analysis?.risk_assessment?.known_risk_match && analysis?.risk_assessment?.known_risk_evidence && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  marginBottom: 10,
+                  background: 'rgba(239, 76, 76, 0.12)',
+                  border: '1px solid rgba(239, 76, 76, 0.5)',
+                  borderRadius: 5,
+                  fontSize: 11,
+                }}
+              >
+                <div className="mono" style={{ color: 'var(--crit)', fontWeight: 700, fontSize: 10, letterSpacing: '.08em', textTransform: 'uppercase' }}>
+                  Confirmed Threat · {analysis.risk_assessment.known_risk_evidence.sanction_type || 'SANCTIONED'}
+                </div>
+                <div style={{ color: 'var(--ink-0)', fontWeight: 600, marginTop: 4 }}>
+                  {analysis.risk_assessment.known_risk_evidence.entity_name || 'Sanctioned / Exploiter Entity'}
+                </div>
+                {analysis.risk_assessment.known_risk_evidence.description && (
+                  <div style={{ color: 'var(--ink-2)', fontSize: 10, marginTop: 3 }}>
+                    {analysis.risk_assessment.known_risk_evidence.description}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="panel" style={{ padding: 12, border: '1px solid var(--line-strong)', borderRadius: 5 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
                 <span style={{ color: 'var(--ink-2)' }}>Risk score</span>
@@ -129,7 +230,14 @@ export default function RightPanel({ selectedNode, analysis, phase = 'ready', va
               <div style={{ height: 4, background: 'var(--bg-3)', marginBottom: 12 }}>
                 <div style={{ width: `${risk}%`, height: '100%', background: riskColor }}/>
               </div>
-              <div className="mono" style={{ fontSize: 10, color: 'var(--ink-2)', textTransform: 'uppercase' }}>{analysis?.risk_assessment?.risk_level ?? 'unknown'} risk</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span className="mono" style={{ fontSize: 10, color: 'var(--ink-2)', textTransform: 'uppercase' }}>{analysis?.risk_assessment?.risk_level ?? 'unknown'} risk</span>
+                {analysis?.risk_assessment?.graph_features?.min_hop_to_risky_address != null && (
+                  <span className="mono" style={{ fontSize: 10, color: 'var(--crit)' }}>
+                    {analysis.risk_assessment.graph_features.min_hop_to_risky_address}-hop to risky entity
+                  </span>
+                )}
+              </div>
               {factors.length > 0 && (
                 <div style={{ marginTop: 12 }}>
                   {factors.map((factor, i) => (
@@ -144,6 +252,95 @@ export default function RightPanel({ selectedNode, analysis, phase = 'ready', va
                 </div>
               )}
             </div>
+
+            {hasModelSignal && (
+              <div className="panel" style={{ padding: 12, border: '1px solid var(--line-strong)', borderRadius: 5, marginTop: 10 }}>
+                <div className="panel-title" style={{ marginBottom: 10 }}>
+                  <ShieldAlert size={14} color="var(--accent)"/> Behavioral model
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 5 }}>
+                  <span style={{ color: 'var(--ink-2)' }}>Supervised risk probability</span>
+                  <strong style={{ color: 'var(--ink-1)' }}>
+                    {supervisedAvailable && supervised !== null ? `${(supervised * 100).toFixed(1)}%` : 'unavailable'}
+                  </strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 5 }}>
+                  <span style={{ color: 'var(--ink-2)' }}>Anomaly score</span>
+                  <strong style={{ color: 'var(--ink-1)' }}>
+                    {anomaly !== null ? `${anomaly.toFixed(1)}/100` : '—'}
+                  </strong>
+                </div>
+                {evidenceQuality && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 5 }}>
+                    <span style={{ color: 'var(--ink-2)' }}>Evidence quality</span>
+                    <strong style={{ color: 'var(--ink-1)', textTransform: 'capitalize' }}>{evidenceQuality}</strong>
+                  </div>
+                )}
+                {completeness !== null && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: 'var(--ink-2)' }}>Data completeness</span>
+                    <strong style={{ color: 'var(--ink-1)' }}>{(completeness * 100).toFixed(0)}%</strong>
+                  </div>
+                )}
+
+                {attributions.length > 0 && (
+                  <div style={{ marginTop: 12 }}>
+                    <div className="mono" style={{ fontSize: 9, color: 'var(--ink-3)', textTransform: 'uppercase', marginBottom: 6 }}>
+                      Top feature contributions
+                    </div>
+                    {attributions.map((a, i) => (
+                      <div key={i} style={{ padding: '7px 8px', margin: '6px 0', background: 'var(--bg-2)', borderRadius: 4, fontSize: 10 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <b style={{ color: 'var(--ink-1)' }}>{a.feature.replace(/_/g, ' ')}</b>
+                          <span style={{ color: a.contribution >= 0 ? 'var(--crit)' : 'var(--good)' }}>
+                            {a.contribution >= 0 ? '+' : ''}{a.contribution.toFixed(3)}
+                          </span>
+                        </div>
+                        {a.value !== undefined && Number.isFinite(a.value) && (
+                          <div style={{ color: 'var(--ink-3)', marginTop: 3 }}>
+                            value {Number(a.value).toFixed(2)} · {a.direction === 'decreases_risk' ? 'lowers risk' : 'raises risk'}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {analysis?.ml_intelligence?.available && (
+              <div className="panel" style={{ padding: 12, border: '1px solid var(--line-strong)', borderRadius: 5, marginTop: 10 }}>
+                <div className="panel-title" style={{ marginBottom: 10 }}>
+                  <Cpu size={14} color="var(--info)" /> Spark ML Intelligence
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 5 }}>
+                  <span style={{ color: 'var(--ink-2)' }}>Spark anomaly score</span>
+                  <strong className="mono" style={{ color: analysis.ml_intelligence.anomaly_detection?.is_anomalous ? 'var(--crit)' : 'var(--ink-1)' }}>
+                    {analysis.ml_intelligence.anomaly_detection?.anomaly_score != null
+                      ? `${analysis.ml_intelligence.anomaly_detection.anomaly_score}/100`
+                      : '—'}
+                  </strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 5 }}>
+                  <span style={{ color: 'var(--ink-2)' }}>Predicted category</span>
+                  <strong style={{ color: 'var(--accent)' }}>
+                    {analysis.ml_intelligence.classification?.predicted_category ?? '—'}
+                  </strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 6 }}>
+                  <span style={{ color: 'var(--ink-2)' }}>Behavioural cluster</span>
+                  <strong className="mono" style={{ color: 'var(--info)' }}>
+                    {analysis.ml_intelligence.clustering?.cluster_id != null
+                      ? `#${analysis.ml_intelligence.clustering.cluster_id}`
+                      : '—'}
+                  </strong>
+                </div>
+                <div style={{ fontSize: 10, color: 'var(--ink-3)', lineHeight: 1.4 }}>
+                  Independent of VASP attribution confidence; behavioural clusters do not establish common ownership.
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>

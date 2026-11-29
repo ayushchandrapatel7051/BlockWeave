@@ -190,7 +190,7 @@ export default function MapPage() {
         ctx.fillText(vasp.name, pos.x, pos.y - radius - 32);
 
         ctx.fillStyle = '#7a8794';
-        ctx.font = '10px sans-serif';
+        ctx.font = '12px sans-serif';
         ctx.fillText(vasp.city, pos.x, pos.y - radius - 18);
       }
     });

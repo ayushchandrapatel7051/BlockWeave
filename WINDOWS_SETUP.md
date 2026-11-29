@@ -72,8 +72,14 @@ All containers should show "running" status:
 - ✅ postgres
 - ✅ neo4j
 - ✅ redis
+- ✅ hadoop-namenode
+- ✅ hadoop-datanode
+- ✅ spark-master
+- ✅ spark-worker
 - ✅ backend
 - ✅ frontend
+
+> **Resource Tip:** Running Neo4j, Hadoop HDFS, and Apache Spark together works best when Docker Desktop is allocated at least **6–8 GB RAM** (Settings → Resources → Memory).
 
 If frontend still fails, check logs:
 ```bash
@@ -97,6 +103,8 @@ If you see "port already in use":
 # Check what's using the port
 netstat -ano | findstr :3000
 netstat -ano | findstr :8000
+netstat -ano | findstr :8080
+netstat -ano | findstr :9870
 
 # Kill the process (replace PID with actual number)
 taskkill /PID <process_id> /F

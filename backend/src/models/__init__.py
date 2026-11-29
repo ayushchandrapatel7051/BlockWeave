@@ -46,9 +46,23 @@ class Case(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+    # Wallet-investigation fields captured when the case is created from an
+    # analysis. The analysis itself is referenced via primary_analysis_id and
+    # Analysis.case_id, so the graph can be reopened later.
+    owner_name = Column(String(255), nullable=True)
+    wallet_address = Column(String(255), nullable=True, index=True)
+    chain = Column(String(50), nullable=True)
+    timeframe = Column(String(20), nullable=True)  # 15d, 1mo, 1yr, 2yr, all
+    primary_analysis_id = Column(
+        UUID(as_uuid=True), ForeignKey("analyses.id", use_alter=True), nullable=True
+    )
+
     # Relationships
     creator = relationship("User", back_populates="cases", foreign_keys=[created_by])
-    analyses = relationship("Analysis", back_populates="case")
+    # Two FK paths link cases↔analyses (analyses.case_id and
+    # cases.primary_analysis_id), so every relationship must name its FK.
+    analyses = relationship("Analysis", back_populates="case", foreign_keys="Analysis.case_id")
+    primary_analysis = relationship("Analysis", foreign_keys="Case.primary_analysis_id")
 
 
 class Analysis(Base):
@@ -75,6 +89,15 @@ class Analysis(Base):
     risk_score = Column(Integer, nullable=True)
     risk_level = Column(String(20), nullable=True)  # low, medium, high, critical
     risk_factors = Column(JSON, nullable=True)
+    # Full risk-engine output (model provenance, score breakdown, behavioral
+    # attributions, evidence quality). The three columns above stay as the
+    # compact, queryable summary; this holds the detail the analyst UI and
+    # the case export need.
+    risk_assessment = Column(JSON, nullable=True)
+
+    # Transaction graph (nodes/edges explored during the trace), stored
+    # separately from the attribution path: {root, nodes, edges, attribution_path}
+    graph_data = Column(JSON, nullable=True)
 
     # Wallet Metadata
     wallet_balance = Column(DECIMAL(20, 8), nullable=True)
@@ -88,7 +111,7 @@ class Analysis(Base):
     error_message = Column(Text, nullable=True)
 
     # Relationships
-    case = relationship("Case", back_populates="analyses")
+    case = relationship("Case", back_populates="analyses", foreign_keys=[case_id])
     user = relationship("User", back_populates="analyses")
 
 
@@ -117,7 +140,13 @@ class SanctionedAddress(Base):
     __tablename__ = "sanctioned_addresses"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    # Lower-cased address — the lookup key used across the application.
     address = Column(String(255), nullable=False, index=True)
+    # Original-cased address as published by the source list. Bitcoin and
+    # Tron addresses are Base58 and case-sensitive, so the lower-cased form
+    # cannot be used for chain-API calls (nor checksum-validated). This
+    # column preserves the canonical form for those calls.
+    address_canonical = Column(String(255), nullable=True, index=True)
     chain = Column(String(50), nullable=False, index=True)
     entity_name = Column(String(500), nullable=True)
     sanction_type = Column(String(100), nullable=True)  # OFAC, UN, EU, ransomware, darknet
@@ -125,3 +154,24 @@ class SanctionedAddress(Base):
     source = Column(String(255), nullable=True)
     listed_date = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class BigDataJob(Base):
+    """Execution record for asynchronous Hadoop/Spark analytics and ML jobs."""
+
+    __tablename__ = "bigdata_jobs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    job_type = Column(String(64), nullable=False, index=True)
+    status = Column(String(32), nullable=False, default="queued", index=True)  # queued, running, completed, failed
+    network = Column(String(32), nullable=True)
+    progress_message = Column(String(500), nullable=True)
+    records_processed = Column(Integer, nullable=True)
+    duration_seconds = Column(DECIMAL(12, 4), nullable=True)
+    parameters = Column(JSON, nullable=True)
+    result = Column(JSON, nullable=True)
+    error_message = Column(Text, nullable=True)
+    submitted_by = Column(String(120), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)

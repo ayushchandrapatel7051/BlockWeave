@@ -5,6 +5,7 @@ import { Map, Network, Plus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import LoadingScreen from '@/components/ui/LoadingScreen';
 import apiClient from '@/lib/api';
+import { DEFAULT_TIMEFRAME, TIMEFRAMES, type Timeframe } from '@/lib/timeframe';
 
 type CaseRow = {
   id: string;
@@ -164,6 +165,7 @@ function ActivityFeed({ paused, onPause }: { paused: boolean; onPause: () => voi
 export default function Dashboard() {
   const router = useRouter();
   const [wallet, setWallet] = useState('');
+  const [timeframe, setTimeframe] = useState<Timeframe>(DEFAULT_TIMEFRAME);
   const [loading, setLoading] = useState(false);
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -173,9 +175,11 @@ export default function Dashboard() {
     setLoading(true);
     setError(null);
     try {
-      const result = await apiClient.analyzeWallet({ wallet_address: wallet.trim() });
+      const result = await apiClient.analyzeWallet({ wallet_address: wallet.trim(), chain: 'ethereum' });
       if (result?.analysis_id) {
-        router.push(`/analysis/${result.analysis_id}`);
+        // Carry the chosen timeframe into the analysis page via the URL so the
+        // graph loads with the same window the user picked here.
+        router.push(`/analysis/${result.analysis_id}?timeframe=${timeframe}`);
         return;
       }
       setError('The analysis service did not return an analysis ID.');
@@ -350,34 +354,70 @@ export default function Dashboard() {
                     Analyze a wallet to open its network
                   </span>
                 </div>
-                <div style={{ display: 'flex', gap: 10, width: '100%', maxWidth: 480 }}>
-                  <input
-                    value={wallet}
-                    onChange={event => setWallet(event.target.value)}
-                    onKeyDown={event => event.key === 'Enter' && analyze()}
-                    placeholder="Wallet address..."
-                    style={{
-                      flex: 1,
-                      height: 38,
-                      padding: '0 14px',
-                      background: 'var(--bg-2)',
-                      border: '1px solid var(--line-strong)',
-                      borderRadius: 5,
-                      color: 'var(--ink-0)',
-                      fontSize: 13,
-                      outline: 'none',
-                      transition: 'border-color 0.15s',
-                    }}
-                    onFocus={e => (e.target.style.borderColor = 'var(--accent)')}
-                    onBlur={e => (e.target.style.borderColor = 'var(--line-strong)')}
-                  />
-                  <button
-                    className="btn-primary"
-                    onClick={analyze}
-                    style={{ height: 38, padding: '0 20px', whiteSpace: 'nowrap' }}
-                  >
-                    Find network
-                  </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', maxWidth: 520 }}>
+                  <div style={{ display: 'flex', gap: 10, width: '100%' }}>
+                    <input
+                      value={wallet}
+                      onChange={event => setWallet(event.target.value)}
+                      onKeyDown={event => event.key === 'Enter' && analyze()}
+                      placeholder="0x... Ethereum mainnet wallet address"
+                      style={{
+                        flex: 1,
+                        height: 38,
+                        padding: '0 14px',
+                        background: 'var(--bg-2)',
+                        border: '1px solid var(--line-strong)',
+                        borderRadius: 5,
+                        color: 'var(--ink-0)',
+                        fontSize: 13,
+                        outline: 'none',
+                        transition: 'border-color 0.15s',
+                      }}
+                      onFocus={e => (e.target.style.borderColor = 'var(--accent)')}
+                      onBlur={e => (e.target.style.borderColor = 'var(--line-strong)')}
+                    />
+                    <button
+                      className="btn-primary"
+                      onClick={analyze}
+                      style={{ height: 38, padding: '0 20px', whiteSpace: 'nowrap' }}
+                    >
+                      Find network
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span
+                      className="mono"
+                      style={{ fontSize: 10, color: 'var(--ink-3)', letterSpacing: '.1em', textTransform: 'uppercase' }}
+                    >
+                      Timeframe
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="Timeframe"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 2,
+                        padding: 2,
+                        border: '1px solid var(--line-strong)',
+                        borderRadius: 4,
+                        background: 'var(--bg-2)',
+                      }}
+                    >
+                      {TIMEFRAMES.map(tf => (
+                        <button
+                          key={tf.key}
+                          type="button"
+                          onClick={() => setTimeframe(tf.key)}
+                          className={`mini-button ${timeframe === tf.key ? 'active' : ''}`}
+                          title={tf.key === 'all' ? 'All transactions' : `Last ${tf.label}`}
+                          style={{ height: 22, padding: '0 8px', fontSize: 10 }}
+                        >
+                          {tf.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
               <div
@@ -400,10 +440,10 @@ export default function Dashboard() {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   {[
-                    ['0x28C6c06298d514Db089934071355E5743bf21d60', 'Binance Hot Wallet'],
-                    ['0x71660c4005BA85c37ccec55d0C4493E66Fe775d3', 'Coinbase Wallet'],
-                    ['0x2910543Af39abA0Cd09dBb2D50200b3E800A63D2', 'Kraken Exchange'],
-                    ['0x876EabF441B2EE5B5b0554Fd502a8E0600950cFa', 'Bitfinex Hot Wallet'],
+                    ['0x5227f603c1ee34ce3c06efe6477003bdfccb2f8c', 'Binance Exploiter 2 (High Risk)'],
+                    ['0x098b716b8aaf21512996dc57eb0615e2383e2f96', 'Lazarus Group · Ronin (OFAC)'],
+                    ['0x28C6c06298d514Db089934071355E5743bf21d60', 'Binance 14 Hot Wallet (VASP)'],
+                    ['0x71660c4005BA85c37ccec55d0C4493E66Fe775d3', 'Coinbase Hot Wallet (VASP)'],
                   ].map(([addr, label]) => (
                     <button
                       key={addr}

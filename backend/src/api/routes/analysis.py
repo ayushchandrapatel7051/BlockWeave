@@ -3,6 +3,7 @@ Analysis API endpoints for wallet analysis and VASP attribution.
 POST /analyze returns immediately; the analysis runs as a background
 task and the client polls GET /analysis/{id} for progress.
 """
+import asyncio
 import uuid
 from datetime import datetime
 from typing import Optional
@@ -14,6 +15,7 @@ from src.database.session import get_db, SessionLocal
 from src.attribution import AttributionService
 from src.risk.scoring import RiskScorer
 from src.blockchain import BlockchainFactory
+from src.utils.config import settings
 from src.utils.logger import logger
 
 router = APIRouter()
@@ -33,6 +35,55 @@ class AnalysisResponse(BaseModel):
     analysis_id: str
     status: str
     message: Optional[str] = None
+
+
+def _risk_assessment_block(analysis) -> Optional[dict]:
+    """Build the client-facing risk assessment.
+
+    The compact columns (risk_score / risk_level / risk_factors) are always
+    the source of truth for the summary fields, so older analyses that
+    predate the JSON column still render correctly. When the full assessment
+    is available its additional context — model provenance, the additive
+    score breakdown, behavioral attributions, evidence quality — is merged
+    in alongside.
+    """
+    if analysis.risk_score is None:
+        return None
+
+    block = {
+        "risk_score": analysis.risk_score or 0,
+        "risk_level": analysis.risk_level or "unknown",
+        "risk_factors": analysis.risk_factors or [],
+        "factor_count": len(analysis.risk_factors) if analysis.risk_factors else 0,
+        "description": f"{analysis.risk_level or 'Unknown'} risk level",
+    }
+
+    detail = analysis.risk_assessment or {}
+    if isinstance(detail, dict):
+        for key in (
+            "description",
+            "timestamp",
+            "ml_anomaly_score",
+            "supervised_risk_probability",
+            "supervised_model_available",
+            "supervised_probability_reliable",
+            "known_risk_match",
+            "known_risk_evidence",
+            "behavioral_findings",
+            "behavioral_attributions",
+            "evidence_quality",
+            "data_completeness",
+            "graph_features",
+            "model_card",
+            "score_breakdown",
+        ):
+            if key in detail:
+                block[key] = detail[key]
+        # The stored description is the risk engine's own wording; fall back
+        # to the level-derived one when it is absent.
+        block.setdefault("description", f"{analysis.risk_level or 'Unknown'} risk level")
+
+    return block
 
 
 async def run_analysis_task(
@@ -67,16 +118,81 @@ async def run_analysis_task(
 
         # Risk scoring is best-effort and applies to every completed
         # analysis — don't fail the analysis over it
+        trace_context = result.pop("_trace_context", None) or {}
         if status in ("success", "no_attribution", "no_vasps"):
             try:
                 risk_scorer = RiskScorer(db)
-                api = BlockchainFactory.create(chain)
-                transactions = await api.get_transactions(wallet_address, limit=100)
-                result["risk_assessment"] = risk_scorer.calculate_risk_score(
+                transactions = trace_context.get("root_transactions")
+                if not transactions:
+                    api = BlockchainFactory.create(chain)
+                    if chain == "ethereum" and hasattr(api, "get_full_history"):
+                        transactions = await api.get_full_history(
+                            wallet_address,
+                            tx_limit=1000,
+                            internal_limit=500,
+                            erc20_limit=500,
+                        )
+                    else:
+                        transactions = await api.get_transactions(wallet_address, limit=100)
+
+                # Derive first_seen / last_active from full transaction history
+                ts_list = [tx.timestamp for tx in (transactions or []) if tx.timestamp]
+                if ts_list:
+                    analysis.first_seen = min(ts_list)
+                    analysis.last_active = max(ts_list)
+
+                graph_obj = result.get("graph") or {}
+                hop_map = trace_context.get("hop_map") or {
+                    n["address"].lower(): int(n.get("depth", 1))
+                    for n in (graph_obj.get("nodes") or [])
+                    if n.get("address")
+                }
+                connected_addresses = [
+                    addr for addr, hop in hop_map.items()
+                    if hop == 1 and addr != wallet_address.lower()
+                ]
+
+                risk_assessment = risk_scorer.calculate_risk_score(
                     wallet_address=wallet_address,
                     chain=chain,
-                    transactions=transactions
+                    transactions=transactions,
+                    connected_addresses=connected_addresses,
+                    hop_map=hop_map,
+                    wallet_balance=wallet_info.get("balance"),
                 )
+                result["risk_assessment"] = risk_assessment
+
+                # Spark Big Data & ML enrichment (best-effort, offloaded to worker thread;
+                # kept strictly separate from VASP attribution confidence).
+                if settings.ENABLE_ML_PATTERNS and transactions:
+                    try:
+                        spark_ml_intel = await asyncio.to_thread(
+                            attribution_service.enrich_with_spark_ml,
+                            wallet_address,
+                            chain,
+                            transactions,
+                            graph_obj,
+                            result.get("attribution"),
+                            True,
+                        )
+                        result["risk_assessment"]["spark_ml_intelligence"] = spark_ml_intel
+                    except Exception as spark_ml_err:
+                        logger.warning(
+                            f"Spark ML enrichment skipped for {wallet_address}: {spark_ml_err}"
+                        )
+
+                # Stamp accurate root risk score & known threat metadata onto
+                # the root graph node so the UI tooltip never falls back to 0.
+                if isinstance(graph_obj, dict) and isinstance(graph_obj.get("nodes"), list):
+                    ev = risk_assessment.get("known_risk_evidence") or {}
+                    for node in graph_obj["nodes"]:
+                        if node.get("type") == "root" or (node.get("id") or "").lower() == wallet_address.lower():
+                            node["risk_score"] = risk_assessment.get("risk_score", 0)
+                            node["balance"] = wallet_info.get("balance")
+                            if ev.get("matched"):
+                                node["is_sanctioned"] = True
+                                node["entity_name"] = ev.get("entity_name") or node.get("entity_name")
+                                node["sanction_type"] = ev.get("sanction_type")
             except Exception as risk_err:
                 logger.warning(f"Risk scoring failed for {wallet_address}: {risk_err}")
 
@@ -91,22 +207,27 @@ async def run_analysis_task(
             analysis.hops = attribution.get("hops")
             analysis.transaction_path = attribution.get("path")
             analysis.deposit_address = attribution.get("deposit_address")
+            analysis.graph_data = result.get("graph")
             analysis.wallet_balance = wallet_info.get("balance")
             analysis.tx_count = wallet_info.get("tx_count")
             analysis.risk_score = risk.get("risk_score")
             analysis.risk_level = risk.get("risk_level")
             analysis.risk_factors = risk.get("risk_factors")
+            analysis.risk_assessment = risk or None
             analysis.completed_at = datetime.utcnow()
             logger.info(f"Analysis {analysis_id} completed: {attribution.get('vasp_name')}")
         elif status in ("no_attribution", "no_vasps"):
-            # Legitimate "nothing found" — not an error
+            # Legitimate "nothing found" — not an error. The explored
+            # transaction graph is still persisted and returned.
             risk = result.get("risk_assessment") or {}
             analysis.status = "completed"
+            analysis.graph_data = result.get("graph")
             analysis.wallet_balance = wallet_info.get("balance")
             analysis.tx_count = wallet_info.get("tx_count")
             analysis.risk_score = risk.get("risk_score")
             analysis.risk_level = risk.get("risk_level")
             analysis.risk_factors = risk.get("risk_factors")
+            analysis.risk_assessment = risk or None
             analysis.error_message = result.get("message")
             analysis.completed_at = datetime.utcnow()
             logger.info(f"Analysis {analysis_id} completed with no attribution")
@@ -150,22 +271,21 @@ async def analyze_wallet(
     try:
         logger.info(f"Analysis request received: {request.wallet_address}")
 
-        # Validate address format
-        if request.chain:
-            api = BlockchainFactory.create(request.chain)
-            if not api.validate_address(request.wallet_address):
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Invalid address format for {request.chain}"
-                )
-        else:
-            chain = BlockchainFactory.detect_chain(request.wallet_address)
-            if not chain:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Could not detect blockchain from address format. Please specify chain explicitly."
-                )
-            request.chain = chain
+        # Ethereum-mainnet-only focus: enforce valid 0x Ethereum address
+        target_chain = (request.chain or "ethereum").strip().lower()
+        if target_chain != "ethereum":
+            raise HTTPException(
+                status_code=400,
+                detail="This instance is configured for Ethereum mainnet only. Please provide a valid 0x Ethereum address."
+            )
+
+        api = BlockchainFactory.create("ethereum")
+        if not api.validate_address(request.wallet_address):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid Ethereum address format (expected 0x followed by 40 hex characters)."
+            )
+        request.chain = "ethereum"
 
         # Create analysis record
         from src.models import Analysis
@@ -243,6 +363,17 @@ async def get_analysis_result(
                 "error": analysis.error_message or "Analysis failed"
             }
 
+        # Transaction graph. Served from the persisted graph_data; for
+        # analyses stored before graph_data existed, fall back to the
+        # Neo4j graph database (best-effort).
+        graph = analysis.graph_data
+        if not graph:
+            try:
+                from src.graph.store import get_graph_store
+                graph = get_graph_store().get_graph(analysis.wallet_address, analysis.chain)
+            except Exception as graph_err:
+                logger.warning(f"Neo4j graph fallback failed for {analysis_id}: {graph_err}")
+
         return {
             "status": analysis.status,
             "analysis_id": analysis_id,
@@ -256,23 +387,24 @@ async def get_analysis_result(
                 "first_seen": analysis.first_seen.isoformat() if analysis.first_seen else None,
                 "last_active": analysis.last_active.isoformat() if analysis.last_active else None,
             },
+            "graph": graph,
             "attribution": {
                 "vasp_name": analysis.vasp_name,
                 "vasp_type": analysis.vasp_type,
                 "confidence_score": float(analysis.confidence_score) if analysis.confidence_score else 0.0,
                 "confidence_level": "high" if (analysis.confidence_score or 0) >= 75 else "medium",
                 "hops": analysis.hops or 0,
+                "direction": (graph or {}).get("attribution_direction") or "outgoing",
                 "path": analysis.transaction_path or [analysis.wallet_address],
                 "deposit_address": analysis.deposit_address,
-                "total_value_traced": 0.0,  # TODO: calculate from path
+                "total_value_traced": float((graph or {}).get("total_value_traced") or 0.0),
             } if analysis.vasp_name else None,
-            "risk_assessment": {
-                "risk_score": analysis.risk_score or 0,
-                "risk_level": analysis.risk_level or "unknown",
-                "risk_factors": analysis.risk_factors or [],
-                "factor_count": len(analysis.risk_factors) if analysis.risk_factors else 0,
-                "description": f"{analysis.risk_level or 'Unknown'} risk level",
-            } if analysis.risk_score is not None else None,
+            "risk_assessment": _risk_assessment_block(analysis),
+            "ml_intelligence": (
+                (analysis.risk_assessment or {}).get("spark_ml_intelligence")
+                if isinstance(analysis.risk_assessment, dict)
+                else None
+            ),
             "confidence_factors": {},
             "alternative_matches": [],
             "analysis_time": (analysis.completed_at - analysis.created_at).total_seconds() if analysis.completed_at else 0.0,
@@ -292,11 +424,11 @@ async def get_analysis_result(
 @router.get("/supported-chains")
 async def get_supported_chains():
     """
-    Get list of supported blockchain networks.
+    Get list of active blockchain networks (Ethereum mainnet focused).
     """
     return {
-        "chains": BlockchainFactory.supported_chains(),
-        "count": len(BlockchainFactory.supported_chains())
+        "chains": ["ethereum"],
+        "count": 1,
     }
 
 

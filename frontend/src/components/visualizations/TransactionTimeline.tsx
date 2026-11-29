@@ -174,7 +174,7 @@ export default function TransactionTimeline() {
         ctx.strokeRect(x - 40, y - 40, 80, 30);
 
         ctx.fillStyle = '#e6ebf1';
-        ctx.font = '11px monospace';
+        ctx.font = '110px monospace';
         ctx.textAlign = 'center';
         ctx.fillText(`${tx.amount.toFixed(2)} ${tx.currency}`, x, y - 28);
         ctx.fillStyle = color;

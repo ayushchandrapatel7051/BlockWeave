@@ -27,38 +27,35 @@ Sign up for free API keys (takes 2 minutes each):
 
 ### Step 2: Set API Keys in Docker
 
-**Option A: Create a `.env` file** (Recommended)
+**Option A: Edit `backend/.env`** (Recommended — `docker-compose.yml` loads `backend/.env` via `env_file`)
 
 ```bash
-# In the project root directory
-cd /path/to/SIH
-nano .env
+# From the repository root
+cp backend/.env.example backend/.env
+nano backend/.env
 ```
 
-Add this content:
+Add or update these keys:
 ```env
 ETHERSCAN_API_KEY=your_actual_etherscan_key_here
 BLOCKCYPHER_API_KEY=your_actual_blockcypher_key_here
 TRONGRID_API_KEY=your_actual_trongrid_key_here
 ```
 
-Save and exit (Ctrl+X, Y, Enter)
+Save and exit (Ctrl+X, Y, Enter).
 
-**Option B: Edit docker-compose.yml directly**
+**Option B: Check Docker Services**
 
-```yaml
-backend:
-  environment:
-    # Replace with your actual keys
-    ETHERSCAN_API_KEY: "ABC123YOUR_KEY_HERE"
-    BLOCKCYPHER_API_KEY: "XYZ789YOUR_KEY_HERE"
-```
+`docker-compose.yml` starts PostgreSQL, Neo4j, Redis, **Hadoop NameNode & DataNode (HDFS)**, **Apache Spark Master & Worker**, Backend, and Frontend together.
 
 ### Step 3: Start Docker
 
 ```bash
-# Build and start
-docker compose up -d
+# Build and start all services
+docker compose up -d --build
+
+# (Optional) Scale Spark workers horizontally
+docker compose up -d --scale spark-worker=3
 
 # Check logs to verify seeding worked
 docker compose logs backend | grep -i "seed\|vasp"
@@ -68,9 +65,14 @@ docker compose logs backend | grep -i "seed\|vasp"
 
 ### Step 4: Test
 
-Go to http://localhost:3000 and analyze a wallet:
-- Try: `0x28C6c06298d514Db089934071355E5743bf21d60` (Binance hot wallet)
-- Should find VASP immediately
+1. Go to http://localhost:3000 and analyze a wallet:
+   - Try: `0x28C6c06298d514Db089934071355E5743bf21d60` (Binance hot wallet)
+   - Should find VASP immediately
+2. Open the **Big Data & ML Intelligence** dashboard at http://localhost:3000/bigdata and click **Run Full Spark Pipeline** to ingest the sample multi-chain dataset into Parquet, run Spark analytics & feature extraction, train/evaluate Spark MLlib models, and inspect anomalies/clusters.
+3. Optional infrastructure UIs:
+   - Hadoop NameNode (WebHDFS): http://localhost:9870
+   - Spark Master UI: http://localhost:8080
+   - API Swagger Docs: http://localhost:8000/docs
 
 ## Why This Happens
 
@@ -115,6 +117,8 @@ Common issues:
 
 ## For Development (No Docker)
 
+> **Note:** Running PySpark locally requires **OpenJDK 17** (`backend/src/bigdata/spark_session.py` automatically selects JDK 17 if present). When Hadoop HDFS is not running locally, storage transparently falls back to `backend/data/bigdata` (`storage_backend="local_fallback"`).
+
 ```bash
 # Backend
 cd backend
@@ -126,6 +130,9 @@ pip install -r requirements.txt
 alembic upgrade head
 python -m scripts.seed_vasp_db
 
+# (Optional) Run the Spark ETL + Spark MLlib training & benchmark pipeline
+PYTHONPATH=. python scripts/run_bigdata_ml_pipeline.py
+
 # Frontend
 cd frontend
 npm install
@@ -134,4 +141,4 @@ npm run dev
 
 ---
 
-**TL;DR**: Get Etherscan and BlockCypher API keys (free), add them to `.env` or docker-compose.yml, restart Docker.
+**TL;DR**: Get Etherscan and BlockCypher API keys (free), add them to `backend/.env`, run `docker compose up -d --build`, and open http://localhost:3000 (and http://localhost:3000/bigdata for Hadoop/Spark & ML analytics).

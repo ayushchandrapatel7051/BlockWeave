@@ -125,7 +125,7 @@ def parse_entries(raw: bytes):
 def load(rows, reset: bool) -> tuple[int, int]:
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
-    added = skipped = 0
+    added = skipped = enriched = 0
     try:
         if reset:
             deleted = (
@@ -148,11 +148,20 @@ def load(rows, reset: bool) -> tuple[int, int]:
                 .first()
             )
             if exists:
-                skipped += 1
+                # Rows imported before the canonical-address column existed
+                # carry only the lower-cased form. Backfill the original
+                # casing so Base58 chains can actually be queried — this is
+                # an enrichment, not a replacement.
+                if not exists.address_canonical:
+                    exists.address_canonical = address
+                    enriched += 1
+                else:
+                    skipped += 1
                 continue
             db.add(
                 SanctionedAddress(
                     address=key,
+                    address_canonical=address,
                     chain=chain,
                     entity_name=entity_name[:500],
                     sanction_type="OFAC",
@@ -168,7 +177,7 @@ def load(rows, reset: bool) -> tuple[int, int]:
         raise
     finally:
         db.close()
-    return added, skipped
+    return added, skipped + enriched
 
 
 def summarise() -> None:

@@ -170,7 +170,7 @@ export default function TreemapView() {
         );
 
         ctx.fillStyle = '#b6c0cc';
-        ctx.font = '11px monospace';
+        ctx.font = '110px monospace';
         ctx.fillText(`$${(rect.node.value / 10).toFixed(1)}M`, rect.x + 8, rect.y + 36);
 
         ctx.fillStyle = color;
