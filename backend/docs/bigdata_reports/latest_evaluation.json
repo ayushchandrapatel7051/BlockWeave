@@ -884,48 +884,77 @@
     "version": "v20261129_143404"
   },
   "benchmark": {
-    "generated_at": "2026-11-29T14:34:07.396816Z",
+    "benchmark_type": "measured_local_execution_real_ethereum_mainnet",
+    "dataset_source": "real_ethereum_mainnet_parquet_100k",
     "spark_master": "local[*]",
     "spark_default_parallelism": 16,
-    "measurement_type": "measured_local_benchmark",
     "measured_runs": [
       {
         "dataset_size_tx": 1000,
-        "wallets_aggregated": 200,
-        "python_wallets_aggregated": 200,
-        "python_seconds": 0.002,
-        "spark_seconds": 0.235,
-        "python_throughput_tx_per_sec": 496476.51,
-        "spark_throughput_tx_per_sec": 4254.78,
-        "spark_vs_python_speedup": 0.009
+        "python_seconds": 0.0017,
+        "spark_seconds": 0.1037,
+        "python_throughput_tx_per_sec": 588235.29,
+        "spark_throughput_tx_per_sec": 9643.2,
+        "python_wallets_aggregated": 1152,
+        "spark_wallets_aggregated": 1269,
+        "speedup_python_over_spark": 61.0
       },
       {
-        "dataset_size_tx": 5000,
-        "wallets_aggregated": 1000,
-        "python_wallets_aggregated": 1000,
-        "python_seconds": 0.0159,
-        "spark_seconds": 0.2522,
-        "python_throughput_tx_per_sec": 313573.99,
-        "spark_throughput_tx_per_sec": 19822.43,
-        "spark_vs_python_speedup": 0.063
+        "dataset_size_tx": 10000,
+        "python_seconds": 0.151,
+        "spark_seconds": 0.0818,
+        "python_throughput_tx_per_sec": 66225.17,
+        "spark_throughput_tx_per_sec": 122249.39,
+        "python_wallets_aggregated": 7566,
+        "spark_wallets_aggregated": 9018,
+        "speedup_python_over_spark": 0.542
       },
       {
-        "dataset_size_tx": 20000,
-        "wallets_aggregated": 4000,
-        "python_wallets_aggregated": 4000,
-        "python_seconds": 0.0813,
-        "spark_seconds": 0.2415,
-        "python_throughput_tx_per_sec": 246095.39,
-        "spark_throughput_tx_per_sec": 82806.93,
-        "spark_vs_python_speedup": 0.336
+        "dataset_size_tx": 100000,
+        "python_seconds": 0.2674,
+        "spark_seconds": 0.1214,
+        "python_throughput_tx_per_sec": 373971.58,
+        "spark_throughput_tx_per_sec": 823723.23,
+        "python_wallets_aggregated": 45203,
+        "spark_wallets_aggregated": 59899,
+        "speedup_python_over_spark": 0.454
+      },
+      {
+        "dataset_size_tx": 500000,
+        "python_seconds": 1.1586,
+        "spark_seconds": 0.2072,
+        "python_throughput_tx_per_sec": 431555.33,
+        "spark_throughput_tx_per_sec": 2413127.41,
+        "python_wallets_aggregated": 165346,
+        "spark_wallets_aggregated": 191658,
+        "speedup_python_over_spark": 0.179
+      },
+      {
+        "dataset_size_tx": 1000000,
+        "python_seconds": 2.037,
+        "spark_seconds": 0.372,
+        "python_throughput_tx_per_sec": 490918.02,
+        "spark_throughput_tx_per_sec": 2688172.04,
+        "python_wallets_aggregated": 293336,
+        "spark_wallets_aggregated": 294838,
+        "speedup_python_over_spark": 0.183
       }
     ],
-    "theoretical_scalability_notes": "In single-node local mode on small datasets (<50k rows), Spark incurs JVM task scheduling and Parquet serialization overhead, so single-threaded Python can be faster at small N. Spark's advantage is horizontal scaling across multi-worker executors and out-of-core Parquet partitioning when datasets exceed single-machine RAM (10M+ transactions)."
+    "theoretical_cluster_expectations": "Measured numbers reflect single-node Spark `local[*]` on real Ethereum mainnet Parquet transactions. At 100k transactions, Spark's JVM task-scheduling overhead is amortized while Python memory & GC pressure rise linearly. On a multi-node Spark + HDFS cluster at 10M+ transactions, single-process Python OOMs whereas Spark scales horizontally across executors."
   },
   "charts": [
     "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/docs/bigdata_reports/model_comparison.png",
     "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/docs/bigdata_reports/roc_curves.png",
     "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/docs/bigdata_reports/confusion_matrix.png",
     "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/docs/bigdata_reports/spark_vs_python_benchmark.png"
-  ]
+  ],
+  "real_dataset_summary": {
+    "ethereum_transactions": 1044512,
+    "ethereum_unique_wallets": 303367,
+    "block_range": [
+      20500003,
+      26521768
+    ],
+    "all_quality_checks_passed": true
+  }
 }

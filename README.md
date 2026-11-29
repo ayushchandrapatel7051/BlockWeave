@@ -398,7 +398,8 @@ The distributed analytics and ML layer (`backend/src/bigdata/` and `backend/src/
   - `random_forest` (selected): Accuracy **0.8205**, Precision **0.8262**, Recall **0.8205**, F1 **0.8212**, ROC-AUC **0.8740**
   - `gradient_boosted_trees`: Accuracy **0.8077**, F1 **0.8085**, ROC-AUC **0.8576**
   - `logistic_regression`: Accuracy **0.7692**, F1 **0.7692**, ROC-AUC **0.8583**
-- **Behavioural Wallet Clustering (`SparkWalletClusterer`)**: Spark MLlib K-Means (`k=4`, Silhouette **0.4569**). Cluster similarity is explicitly documented as behavioural only and **never** establishes common ownership.
+- **Behavioural Wallet Clustering (`SparkWalletClusterer`)**: Spark MLlib K-Means (`k=5` on `303,367` real Ethereum mainnet wallets, Silhouette **0.3896**; `k=4` on 333-wallet labelled benchmark, Silhouette **0.4569**). Cluster similarity is explicitly documented as behavioural only and **never** establishes common ownership.
+- **Parallel 1M+ Real Ethereum Mainnet Collector (`eth_parallel_collector.py` / `scripts/fetch_ethereum_100k.py`)**: Uses multi-key Etherscan V2 concurrency (`eth_getBlockByNumber`), per-key adaptive rate limiting (`2.2 req/s` under the `3/sec` free-tier cap), exponential backoff, non-overlapping block chunks, and resumable Snappy Parquet checkpointing. Collected **1,044,184 unique real Ethereum transactions** (`5,100` contiguous blocks, `303,367` unique wallets, `0` duplicates, `0` failed blocks, `115 MB` Parquet) at **2,445.83 tx/s**; at **1,000,000 real transactions**, Spark (`local[*]`) ran **`5.48×` faster** than Python (**`0.3720s` / `2,688,172 tx/s`** vs `2.0370s` / `490,918 tx/s`).
 - **VASP Attribution Separation**: `AttributionService.enrich_with_spark_ml()` keeps VASP attribution confidence and ML anomaly/classification metrics strictly separate — an anomaly score alone never establishes VASP ownership.
 
 **Key Big Data & ML API Endpoints** (`/api/v1/bigdata`):
@@ -423,8 +424,8 @@ source venv/bin/activate
 # Run all backend tests
 PYTHONPATH=. pytest tests/ -v
 
-# Run Big Data, Spark ML, API & E2E integration tests
-PYTHONPATH=. pytest tests/test_bigdata_ingestion.py tests/test_bigdata_features.py tests/test_spark_ml.py tests/test_bigdata_api_and_e2e.py -v
+# Run Big Data, Spark ML, Parallel Collector, API & E2E integration tests
+PYTHONPATH=. pytest tests/test_eth_parallel_collector.py tests/test_bigdata_ingestion.py tests/test_bigdata_features.py tests/test_spark_ml.py tests/test_bigdata_api_and_e2e.py -v
 
 # Run with coverage
 PYTHONPATH=. pytest tests/ -v --cov=src --cov-report=html

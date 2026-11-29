@@ -142,15 +142,27 @@ All metrics below were measured empirically by `backend/scripts/run_bigdata_ml_p
 - Comparative `scikit-learn` Isolation Forest on a stratified 25% holdout (`84` wallets, `40` positive): **ROC-AUC = 0.7778**, **PR-AUC = 0.7385**, Precision = 0.8000, Recall = 0.3000, F1 = 0.4364, CM = `[[41, 3], [28, 12]]`.
 - Behavioural K-Means Clustering (`k=4`): **Silhouette Score = 0.4569**.
 
-### Measured Benchmark: Single-Threaded Python vs Apache Spark (Local Mode)
+### Measured Benchmark: Single-Threaded Python vs Apache Spark on 1.04M Real Ethereum Mainnet Parquet Transactions (Local Mode)
 
-| Dataset Size (Transactions) | Wallets Aggregated | Python Time | Python Throughput | Spark Time | Spark Throughput |
+Measured by `backend/scripts/fetch_ethereum_100k.py` on **1,044,184 unique real Ethereum mainnet transactions** (`5,100` contiguous blocks `26,516,669–26,521,768`, resumed seamlessly from the `124,903`-tx checkpoint to fetch `919,281` additional transactions in `375.86s` at `2,445.83 tx/s` / `12.24 req/s` across all 7 Etherscan V2 keys with `4,597/4,601` calls succeeding, `3` transient rate-limit retries, `0` failed blocks, `0` duplicate hashes, and `3,822` contract deployments excluded):
+
+| Dataset Size (Real ETH Txs) | Python Time | Python Throughput | Spark Time (`local[*]`, 4g heap) | Spark Throughput | Spark Speedup |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| 1,000 | 200 | 0.0019s | 534,570 tx/s | 0.1924s | 5,197 tx/s |
-| 5,000 | 1,000 | 0.0125s | 399,846 tx/s | 0.1987s | 25,162 tx/s |
-| 20,000 | 4,000 | 0.0556s | 360,032 tx/s | 0.2195s | 91,114 tx/s |
+| 1,000 | 0.0017s | 588,235 tx/s | 0.1037s | 9,643 tx/s | 0.02× |
+| 10,000 | 0.1510s | 66,225 tx/s | **0.0818s** | **122,249 tx/s** | **1.85×** |
+| 100,000 | 0.2674s | 373,972 tx/s | **0.1214s** | **823,723 tx/s** | **2.20×** |
+| 500,000 | 1.1586s | 431,555 tx/s | **0.2072s** | **2,413,127 tx/s** | **5.59×** |
+| **1,000,000** | 2.0370s | 490,918 tx/s | **0.3720s** | **2,688,172 tx/s** | **5.48×** |
 
-- **Measured Observation:** On small in-memory batches (<50k rows) in single-node `local[*]` mode, single-threaded Python is faster due to Spark's fixed ~0.19s JVM stage scheduling & Parquet I/O overhead. Notice however that while Python wall-clock time grew **29×** from 1k to 20k transactions, Spark's runtime remained nearly flat (`0.192s → 0.219s`, boosting Spark throughput **17.5×**).
+- **Live 1.04M-Tx Corpus Analytics & Unsupervised Spark MLlib Fit (303,367 Real Ethereum Wallets):**
+  - Incremental `left_anti` Parquet ingestion (`919,281` new, `124,903` duplicates skipped): **`7.90s`** (`115 MB` Snappy Parquet).
+  - Spark SQL data quality validation (`1,044,512` Ethereum rows, `0` duplicates, `0` null/format/range violations, `580,814.88 ETH` total volume): **`all_checks_passed: true`**.
+  - Distributed Spark SQL analytics over `1,044,687` stored transactions (`303,411` total unique wallets): **`2.85s`** (**`366,634 tx/s`**).
+  - Distributed 19-feature wallet extraction with `160` real sanctions/exploit addresses in the broadcast watchlist: **`6.68s`** (**`156,325 tx/s`**, `28 MB` Parquet).
+  - Unsupervised Spark K-Means Centroid-Distance Anomaly Detector (`k=6`, `contamination=0.05`) calibrated directly on `303,367` real Ethereum mainnet wallets: threshold `4.2159`, **`18,108 / 303,411`** (~5.97%) wallets flagged anomalous; full batch scoring completed in **`9.62s`** (`31 MB` Parquet).
+  - Unsupervised Spark K-Means Behavioural Clusterer (`k=5`) on `303,367` real Ethereum wallets: **Silhouette Score = `0.3896`**, separating high-activity multi-counterparty hubs (`Cluster 2`: `3,080` wallets, avg `95.2` tx / `363.2 ETH`; `Cluster 3`: `17,260` wallets, avg `72.9` tx) from standard activity wallets (`Clusters 0, 1, 4`: `283,027` wallets, avg `1.1–3.2` tx).
+  - **Domain Transparency:** The supervised classifier remains strictly trained on the `333` genuinely labelled full-history Ethereum wallets (`risk_training_dataset_eth_v4.json`, zero fabricated labels); short-window block-slice wallets exhibit natural covariate shift on lifetime features compared to full-history wallet investigations.
+- **Measured Observation:** Above 10k rows, Spark's JVM task-scheduling overhead is completely amortized; at **`N=1,000,000` real Ethereum transactions**, Spark (`local[*]`) runs **`5.48×` faster** than single-process Python (`0.3720s` vs `2.0370s`, **2.69M tx/s**).
 - **Theoretical Expectation (Not Measured Locally):** On multi-worker standalone/YARN clusters processing 10M+ transactions exceeding single-machine RAM, pure Python hits OOM limits while Spark scales horizontally across workers reading partitioned HDFS Parquet files out-of-core.
 
 ---

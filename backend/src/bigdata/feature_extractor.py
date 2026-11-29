@@ -182,7 +182,7 @@ class SparkFeatureExtractor:
             )
             .withColumn(
                 "tx_frequency_per_day",
-                F.col("total_tx_count") / F.greatest(F.col("active_span_days"), F.lit(1.0 / 24.0)),
+                F.col("total_tx_count") / F.greatest(F.col("active_span_days"), F.lit(1.0)),
             )
             .withColumn(
                 "incoming_to_outgoing_volume_ratio",

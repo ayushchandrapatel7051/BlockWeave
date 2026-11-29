@@ -422,15 +422,31 @@ class TransactionProcessor:
             "hdfs_connected": storage_info["hdfs_connected"],
         }
 
+    def ingest_parquet_directory(
+        self,
+        directory_path: str,
+        default_network: Optional[str] = None,
+        source_label: str = "parquet_directory_ingestion",
+    ) -> Dict[str, Any]:
+        """Distributed ingestion of a directory of Parquet files without driver collect."""
+        df = self.spark.read.parquet(directory_path)
+        return self._ingest_spark_dataframe(
+            df,
+            default_network=default_network,
+            source_label=source_label,
+        )
+
     def ingest_from_parquet_or_json_file(
         self,
         file_path: str,
         default_network: Optional[str] = None,
         source_label: str = "file_ingestion",
     ) -> Dict[str, Any]:
-        """Ingest transactions from a local or HDFS JSONL/JSON/CSV/Parquet file."""
+        """Ingest transactions from a local or HDFS JSONL/JSON/CSV/Parquet file or Parquet dir."""
+        import os
+
         lower = file_path.lower()
-        if lower.endswith(".parquet"):
+        if lower.endswith(".parquet") or os.path.isdir(file_path):
             return self._ingest_spark_dataframe(
                 self.spark.read.parquet(file_path),
                 default_network=default_network,
@@ -564,6 +580,16 @@ class TransactionProcessor:
         new_df = new_df.cache()
         try:
             new_count = new_df.count()
+            watermark_rows = (
+                new_df.groupBy("network")
+                .agg(
+                    F.max("block_number").alias("max_block"),
+                    F.count("*").alias("count"),
+                )
+                .collect()
+                if new_count > 0
+                else []
+            )
             if new_count > 0:
                 new_df.write.mode("append").partitionBy("network").parquet(parquet_uri)
         finally:
@@ -572,6 +598,16 @@ class TransactionProcessor:
         duration = round(time.perf_counter() - started, 4)
         now_iso = datetime.utcnow().isoformat() + "Z"
         state = self._load_ingestion_state()
+        watermarks = state.setdefault("watermarks", {})
+        for row in watermark_rows:
+            net = row["network"]
+            prev_max = int(watermarks.get(net, {}).get("max_block_number", 0))
+            watermarks[net] = {
+                "max_block_number": max(prev_max, int(row["max_block"] or 0)),
+                "last_ingested_at": now_iso,
+                "records_added_last_batch": int(row["count"]),
+            }
+
         state["total_ingested_records"] = int(state.get("total_ingested_records", 0)) + int(
             new_count
         )
@@ -591,6 +627,7 @@ class TransactionProcessor:
         state["batches"] = state["batches"][-100:]
         self._save_ingestion_state(state)
 
+        storage_info = self.hdfs.get_status(force_refresh=False)
         return {
             "batch_id": batch_id,
             "source": source_label,
@@ -601,6 +638,8 @@ class TransactionProcessor:
             "duplicate_records_skipped": int(valid_count - new_count),
             "parquet_path": parquet_uri,
             "duration_seconds": duration,
+            "storage_backend": storage_info["storage_backend"],
+            "hdfs_connected": storage_info["hdfs_connected"],
         }
 
     # ------------------------------------------------------------------

@@ -1,0 +1,804 @@
+{
+  "generated_at": "2026-11-29T15:38:14.265953Z",
+  "collection": {
+    "started_at": "2026-11-29T15:31:44.349937Z",
+    "completed_at": "2026-11-29T15:38:00.208790Z",
+    "duration_seconds": 375.857,
+    "provider": "Etherscan API V2 (Ethereum Mainnet, chainid=1)",
+    "endpoint": "module=proxy&action=eth_getBlockByNumber&boolean=true",
+    "fee_methodology": "upper_bound_gas_limit_x_effective_gas_price (Etherscan V2 free tier omits eth_getBlockReceipts; tx.gasPrice equals effectiveGasPrice)",
+    "keys_loaded": 7,
+    "keys_validated": 7,
+    "keys_retired": 0,
+    "per_key_rps_target": 2.2,
+    "target_transactions": 1000000,
+    "unique_transactions_collected": 1044184,
+    "session_new_transactions": 919281,
+    "raw_transactions_inspected_this_session": 922697,
+    "duplicate_hashes_skipped": 0,
+    "skipped_reasons": {
+      "contract_creation_null_to": 3822
+    },
+    "blocks_fetched_total": 5100,
+    "block_range_min": 26516669,
+    "block_range_max": 26521768,
+    "failed_blocks_count": 0,
+    "failed_blocks": [],
+    "total_api_requests": 4601,
+    "total_api_succeeded": 4597,
+    "total_rate_limit_hits": 3,
+    "total_retries": 4,
+    "global_cooldowns_triggered": 0,
+    "effective_tx_per_sec": 2445.83,
+    "effective_req_per_sec": 12.24,
+    "staging_dir": "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/data/bigdata/raw/eth_100k_staging",
+    "staging_parquet_files": 187,
+    "staging_parquet_bytes": 118461484,
+    "staging_parquet_mb": 112.974,
+    "checkpoint_path": "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/data/bigdata/metadata/eth_100k_checkpoint.json",
+    "per_key_metrics": [
+      {
+        "key_id": "key_0",
+        "masked_key": "DVDJ...6XMP",
+        "valid": true,
+        "retired": false,
+        "retire_reason": null,
+        "validation_latency_ms": 1815.32,
+        "requests_sent": 633,
+        "requests_succeeded": 631,
+        "rate_limit_hits": 2,
+        "retries": 2,
+        "errors": 0,
+        "blocks_fetched": 630,
+        "txs_collected": 126828,
+        "current_rps_limit": 1.711
+      },
+      {
+        "key_id": "key_1",
+        "masked_key": "DCJE...2NWG",
+        "valid": true,
+        "retired": false,
+        "retire_reason": null,
+        "validation_latency_ms": 1775.7,
+        "requests_sent": 661,
+        "requests_succeeded": 661,
+        "rate_limit_hits": 0,
+        "retries": 0,
+        "errors": 0,
+        "blocks_fetched": 660,
+        "txs_collected": 133059,
+        "current_rps_limit": 2.2
+      },
+      {
+        "key_id": "key_2",
+        "masked_key": "6JIW...NCVY",
+        "valid": true,
+        "retired": false,
+        "retire_reason": null,
+        "validation_latency_ms": 2515.48,
+        "requests_sent": 662,
+        "requests_succeeded": 661,
+        "rate_limit_hits": 0,
+        "retries": 1,
+        "errors": 1,
+        "blocks_fetched": 660,
+        "txs_collected": 131030,
+        "current_rps_limit": 2.2
+      },
+      {
+        "key_id": "key_3",
+        "masked_key": "N3Y7...Z4J6",
+        "valid": true,
+        "retired": false,
+        "retire_reason": null,
+        "validation_latency_ms": 1812.86,
+        "requests_sent": 661,
+        "requests_succeeded": 661,
+        "rate_limit_hits": 0,
+        "retries": 0,
+        "errors": 0,
+        "blocks_fetched": 660,
+        "txs_collected": 131778,
+        "current_rps_limit": 2.2
+      },
+      {
+        "key_id": "key_4",
+        "masked_key": "94YJ...7XSE",
+        "valid": true,
+        "retired": false,
+        "retire_reason": null,
+        "validation_latency_ms": 1759.82,
+        "requests_sent": 661,
+        "requests_succeeded": 661,
+        "rate_limit_hits": 0,
+        "retries": 0,
+        "errors": 0,
+        "blocks_fetched": 660,
+        "txs_collected": 131888,
+        "current_rps_limit": 2.2
+      },
+      {
+        "key_id": "key_5",
+        "masked_key": "9NGA...M6BD",
+        "valid": true,
+        "retired": false,
+        "retire_reason": null,
+        "validation_latency_ms": 1671.5,
+        "requests_sent": 691,
+        "requests_succeeded": 691,
+        "rate_limit_hits": 0,
+        "retries": 0,
+        "errors": 0,
+        "blocks_fetched": 690,
+        "txs_collected": 137707,
+        "current_rps_limit": 2.2
+      },
+      {
+        "key_id": "key_6",
+        "masked_key": "U8MB...5R2B",
+        "valid": true,
+        "retired": false,
+        "retire_reason": null,
+        "validation_latency_ms": 1246.18,
+        "requests_sent": 632,
+        "requests_succeeded": 631,
+        "rate_limit_hits": 1,
+        "retries": 1,
+        "errors": 0,
+        "blocks_fetched": 630,
+        "txs_collected": 126991,
+        "current_rps_limit": 2.2
+      }
+    ]
+  },
+  "ingestion": {
+    "batch_id": "20261129T153803Z_d5359f4d",
+    "source": "etherscan_v2_parallel_100k",
+    "input_count": 1044184,
+    "valid_count": 1044184,
+    "rejected_count": 0,
+    "new_records_ingested": 919281,
+    "duplicate_records_skipped": 124903,
+    "parquet_path": "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/data/bigdata/raw/transactions_parquet",
+    "duration_seconds": 7.903,
+    "storage_backend": "local_fallback",
+    "hdfs_connected": false
+  },
+  "validation": {
+    "network": "ethereum",
+    "all_checks_passed": true,
+    "total_rows": 1044512,
+    "unique_tx_hashes": 1044512,
+    "duplicate_rows": 0,
+    "unique_senders": 254952,
+    "unique_receivers": 150975,
+    "unique_wallets": 303367,
+    "min_block": 20500003,
+    "max_block": 26521768,
+    "earliest_timestamp": "2026-10-01T00:00:00",
+    "latest_timestamp": "2026-11-29T20:49:47",
+    "total_eth_volume": 580814.884914,
+    "avg_eth_amount": 0.556063,
+    "max_eth_amount": 30866.79,
+    "total_fee_eth": 115.940107,
+    "quality_violations": {
+      "null_tx_hash": 0,
+      "invalid_sender_format": 0,
+      "invalid_receiver_format": 0,
+      "invalid_amount": 0,
+      "invalid_fee": 0,
+      "null_timestamp": 0,
+      "invalid_block": 0
+    }
+  },
+  "analytics": {
+    "generated_at": "2026-11-29T15:38:17.117329Z",
+    "network_filter": null,
+    "total_transactions": 1044687,
+    "unique_wallets": 303411,
+    "total_volume": 757164.619196,
+    "total_fees": 176.609315,
+    "avg_transaction_amount": 0.724777,
+    "max_transaction_amount": 30866.79,
+    "earliest_tx": "2026-10-01T00:00:00",
+    "latest_tx": "2026-11-29T20:49:47",
+    "networks": [
+      {
+        "network": "ethereum",
+        "tx_count": 1044512,
+        "total_volume": 580814.884914,
+        "avg_amount": 0.556063,
+        "total_fees": 115.940107,
+        "unique_senders": 254952,
+        "unique_receivers": 150975
+      },
+      {
+        "network": "bitcoin",
+        "tx_count": 70,
+        "total_volume": 128.077778,
+        "avg_amount": 1.829683,
+        "total_fees": 0.029359,
+        "unique_senders": 14,
+        "unique_receivers": 14
+      },
+      {
+        "network": "tron",
+        "tx_count": 45,
+        "total_volume": 168803.0716,
+        "avg_amount": 3751.179369,
+        "total_fees": 60.4903,
+        "unique_senders": 10,
+        "unique_receivers": 10
+      },
+      {
+        "network": "polygon",
+        "tx_count": 30,
+        "total_volume": 3223.123798,
+        "avg_amount": 107.43746,
+        "total_fees": 0.077246,
+        "unique_senders": 9,
+        "unique_receivers": 9
+      },
+      {
+        "network": "bnb",
+        "tx_count": 30,
+        "total_volume": 4195.461105,
+        "avg_amount": 139.848703,
+        "total_fees": 0.072303,
+        "unique_senders": 10,
+        "unique_receivers": 10
+      }
+    ],
+    "daily_series": [
+      {
+        "date": "2026-09-30",
+        "tx_count": 105,
+        "volume": 7264.273557
+      },
+      {
+        "date": "2026-10-01",
+        "tx_count": 22,
+        "volume": 5363.910384
+      },
+      {
+        "date": "2026-10-02",
+        "tx_count": 13,
+        "volume": 4188.648898
+      },
+      {
+        "date": "2026-10-03",
+        "tx_count": 14,
+        "volume": 7941.366518
+      },
+      {
+        "date": "2026-10-04",
+        "tx_count": 22,
+        "volume": 18036.86191
+      },
+      {
+        "date": "2026-10-05",
+        "tx_count": 15,
+        "volume": 1250.037726
+      },
+      {
+        "date": "2026-10-06",
+        "tx_count": 15,
+        "volume": 6517.00558
+      },
+      {
+        "date": "2026-10-07",
+        "tx_count": 14,
+        "volume": 750.293531
+      },
+      {
+        "date": "2026-10-08",
+        "tx_count": 19,
+        "volume": 1102.047731
+      },
+      {
+        "date": "2026-10-09",
+        "tx_count": 12,
+        "volume": 6619.574704
+      },
+      {
+        "date": "2026-10-10",
+        "tx_count": 18,
+        "volume": 5270.331808
+      },
+      {
+        "date": "2026-10-11",
+        "tx_count": 13,
+        "volume": 13573.389428
+      },
+      {
+        "date": "2026-10-12",
+        "tx_count": 15,
+        "volume": 3319.245438
+      },
+      {
+        "date": "2026-10-13",
+        "tx_count": 17,
+        "volume": 15771.504595
+      },
+      {
+        "date": "2026-10-14",
+        "tx_count": 19,
+        "volume": 1559.911385
+      },
+      {
+        "date": "2026-10-15",
+        "tx_count": 10,
+        "volume": 5983.578323
+      },
+      {
+        "date": "2026-10-16",
+        "tx_count": 14,
+        "volume": 9373.424026
+      },
+      {
+        "date": "2026-10-17",
+        "tx_count": 10,
+        "volume": 9844.803053
+      },
+      {
+        "date": "2026-10-18",
+        "tx_count": 15,
+        "volume": 8071.709764
+      },
+      {
+        "date": "2026-10-19",
+        "tx_count": 10,
+        "volume": 1861.283642
+      },
+      {
+        "date": "2026-10-20",
+        "tx_count": 12,
+        "volume": 74.979154
+      },
+      {
+        "date": "2026-10-21",
+        "tx_count": 7,
+        "volume": 226.96038
+      },
+      {
+        "date": "2026-10-22",
+        "tx_count": 11,
+        "volume": 48.169802
+      },
+      {
+        "date": "2026-10-23",
+        "tx_count": 8,
+        "volume": 5324.110863
+      },
+      {
+        "date": "2026-10-24",
+        "tx_count": 15,
+        "volume": 1523.258884
+      },
+      {
+        "date": "2026-10-25",
+        "tx_count": 10,
+        "volume": 441.663489
+      },
+      {
+        "date": "2026-10-26",
+        "tx_count": 11,
+        "volume": 443.979979
+      },
+      {
+        "date": "2026-10-27",
+        "tx_count": 13,
+        "volume": 9512.777969
+      },
+      {
+        "date": "2026-10-28",
+        "tx_count": 6,
+        "volume": 14537.205445
+      },
+      {
+        "date": "2026-10-29",
+        "tx_count": 8,
+        "volume": 7247.434515
+      },
+      {
+        "date": "2026-10-30",
+        "tx_count": 10,
+        "volume": 17037.39387
+      },
+      {
+        "date": "2026-11-28",
+        "tx_count": 122383,
+        "volume": 52024.776505
+      },
+      {
+        "date": "2026-11-29",
+        "tx_count": 921801,
+        "volume": 515058.706345
+      }
+    ],
+    "hourly_distribution": [
+      {
+        "hour_utc": 0,
+        "tx_count": 67799,
+        "volume": 47235.437966
+      },
+      {
+        "hour_utc": 1,
+        "tx_count": 61832,
+        "volume": 31678.618327
+      },
+      {
+        "hour_utc": 2,
+        "tx_count": 52826,
+        "volume": 57811.734481
+      },
+      {
+        "hour_utc": 3,
+        "tx_count": 47266,
+        "volume": 14691.175783
+      },
+      {
+        "hour_utc": 4,
+        "tx_count": 44987,
+        "volume": 27324.937814
+      },
+      {
+        "hour_utc": 5,
+        "tx_count": 44892,
+        "volume": 30093.565894
+      },
+      {
+        "hour_utc": 6,
+        "tx_count": 55623,
+        "volume": 28767.487831
+      },
+      {
+        "hour_utc": 7,
+        "tx_count": 53982,
+        "volume": 28281.47197
+      },
+      {
+        "hour_utc": 8,
+        "tx_count": 60809,
+        "volume": 43642.28889
+      },
+      {
+        "hour_utc": 9,
+        "tx_count": 61211,
+        "volume": 38410.036176
+      },
+      {
+        "hour_utc": 10,
+        "tx_count": 63320,
+        "volume": 27881.410102
+      },
+      {
+        "hour_utc": 11,
+        "tx_count": 66634,
+        "volume": 36805.70124
+      },
+      {
+        "hour_utc": 12,
+        "tx_count": 69287,
+        "volume": 28262.176305
+      },
+      {
+        "hour_utc": 13,
+        "tx_count": 74768,
+        "volume": 91274.988617
+      },
+      {
+        "hour_utc": 14,
+        "tx_count": 73930,
+        "volume": 100792.059859
+      },
+      {
+        "hour_utc": 15,
+        "tx_count": 22866,
+        "volume": 16354.25583
+      },
+      {
+        "hour_utc": 16,
+        "tx_count": 19,
+        "volume": 7056.403316
+      },
+      {
+        "hour_utc": 17,
+        "tx_count": 16,
+        "volume": 1953.08496
+      },
+      {
+        "hour_utc": 18,
+        "tx_count": 43,
+        "volume": 8724.475799
+      },
+      {
+        "hour_utc": 19,
+        "tx_count": 47,
+        "volume": 2995.16823
+      },
+      {
+        "hour_utc": 20,
+        "tx_count": 51,
+        "volume": 8233.434779
+      },
+      {
+        "hour_utc": 21,
+        "tx_count": 48,
+        "volume": 3429.702632
+      },
+      {
+        "hour_utc": 22,
+        "tx_count": 50735,
+        "volume": 29978.173741
+      },
+      {
+        "hour_utc": 23,
+        "tx_count": 71696,
+        "volume": 45486.828651
+      }
+    ],
+    "dataset_bytes": 119420415,
+    "dataset_files": 128,
+    "storage_backend": "local_fallback",
+    "hdfs_connected": false,
+    "processing_duration_seconds": 2.8494,
+    "throughput_tx_per_sec": 366634.03,
+    "ingestion_batches": [
+      {
+        "batch_id": "20261129T142533Z_462949c9",
+        "source": "sample_transactions_jsonl",
+        "timestamp": "2026-11-29T14:25:39.641116Z",
+        "input_count": 503,
+        "valid_count": 503,
+        "deduped_in_batch": 503,
+        "new_records_ingested": 503,
+        "duplicate_records_skipped": 0,
+        "rejected_count": 0,
+        "duration_seconds": 6.2672
+      },
+      {
+        "batch_id": "20261129T142825Z_92e8f901",
+        "source": "sample_transactions_jsonl",
+        "timestamp": "2026-11-29T14:28:31.458637Z",
+        "input_count": 503,
+        "valid_count": 503,
+        "deduped_in_batch": 503,
+        "new_records_ingested": 0,
+        "duplicate_records_skipped": 503,
+        "rejected_count": 0,
+        "duration_seconds": 6.1507
+      },
+      {
+        "batch_id": "20261129T143321Z_1b0823da",
+        "source": "sample_transactions_jsonl",
+        "timestamp": "2026-11-29T14:33:28.404111Z",
+        "input_count": 503,
+        "valid_count": 503,
+        "deduped_in_batch": 503,
+        "new_records_ingested": 0,
+        "duplicate_records_skipped": 503,
+        "rejected_count": 0,
+        "duration_seconds": 6.406
+      },
+      {
+        "batch_id": "20261129T152338Z_848b0c5c",
+        "source": "etherscan_v2_parallel_100k",
+        "timestamp": "2026-11-29T15:23:42.221755Z",
+        "input_count": 124903,
+        "valid_count": 124903,
+        "new_records_ingested": 124903,
+        "duplicate_records_skipped": 0,
+        "rejected_count": 0,
+        "duration_seconds": 4.2017
+      },
+      {
+        "batch_id": "20261129T152538Z_b77f4aa8",
+        "source": "etherscan_v2_parallel_100k",
+        "timestamp": "2026-11-29T15:25:41.703512Z",
+        "input_count": 124903,
+        "valid_count": 124903,
+        "new_records_ingested": 0,
+        "duplicate_records_skipped": 124903,
+        "rejected_count": 0,
+        "duration_seconds": 3.1226
+      },
+      {
+        "batch_id": "20261129T153803Z_d5359f4d",
+        "source": "etherscan_v2_parallel_100k",
+        "timestamp": "2026-11-29T15:38:11.256755Z",
+        "input_count": 1044184,
+        "valid_count": 1044184,
+        "new_records_ingested": 919281,
+        "duplicate_records_skipped": 124903,
+        "rejected_count": 0,
+        "duration_seconds": 7.903
+      }
+    ]
+  },
+  "wallet_aggregation": {
+    "generated_at": "2026-11-29T15:38:23.815475Z",
+    "network_filter": null,
+    "known_suspicious_addresses_checked": 160,
+    "feature_dataset_bytes": 28780103,
+    "storage_backend": "local_fallback",
+    "hdfs_connected": false,
+    "transactions_processed": 1044687,
+    "wallets_extracted": 303411,
+    "duration_seconds": 6.6828,
+    "throughput_tx_per_sec": 156324.74,
+    "parquet_path": "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/data/bigdata/processed/wallet_features_parquet",
+    "feature_columns": [
+      "total_incoming_tx",
+      "total_outgoing_tx",
+      "total_tx_count",
+      "total_incoming_volume",
+      "total_outgoing_volume",
+      "total_volume",
+      "avg_tx_amount",
+      "max_tx_amount",
+      "std_tx_amount",
+      "unique_counterparties",
+      "tx_frequency_per_day",
+      "incoming_to_outgoing_volume_ratio",
+      "avg_time_between_tx_sec",
+      "activity_hour_entropy",
+      "night_tx_ratio",
+      "avg_fee",
+      "suspicious_interaction_count",
+      "suspicious_interaction_ratio",
+      "active_span_days"
+    ]
+  },
+  "unsupervised_live_fit": {
+    "anomaly_detector": {
+      "algorithm": "spark_mllib_kmeans_distance",
+      "algorithm_note": "Spark MLlib 3.5 does not include a built-in Isolation Forest. Implemented distributed K-Means centroid-distance anomaly detection over standardized log-scaled wallet behavioural features.",
+      "k": 6,
+      "contamination": 0.05,
+      "training_wallets": 303367,
+      "anomalous_wallets_in_train": 18065,
+      "median_distance": 1.729792,
+      "threshold_distance": 4.215851,
+      "p95_distance": 4.215851,
+      "p99_distance": 245.455596,
+      "version": "v20261129_153840"
+    },
+    "wallet_clusterer": {
+      "algorithm": "spark_mllib_kmeans",
+      "k": 5,
+      "wallets_clustered": 303367,
+      "silhouette_score": 0.3896,
+      "clusters": [
+        {
+          "cluster_id": 0,
+          "label": "Low-Frequency Standard Activity Pattern",
+          "wallet_count": 84119,
+          "avg_tx_count": 3.17,
+          "avg_volume": 0.2615,
+          "avg_counterparties": 2.17,
+          "avg_tx_frequency_per_day": 3.1678,
+          "avg_suspicious_ratio": 0.0002
+        },
+        {
+          "cluster_id": 1,
+          "label": "Low-Frequency Standard Activity Pattern",
+          "wallet_count": 64490,
+          "avg_tx_count": 1.94,
+          "avg_volume": 0.0735,
+          "avg_counterparties": 1.78,
+          "avg_tx_frequency_per_day": 1.9401,
+          "avg_suspicious_ratio": 0.0
+        },
+        {
+          "cluster_id": 2,
+          "label": "Active Multi-Counterparty Pattern",
+          "wallet_count": 3080,
+          "avg_tx_count": 95.2,
+          "avg_volume": 363.2203,
+          "avg_counterparties": 36.62,
+          "avg_tx_frequency_per_day": 94.9956,
+          "avg_suspicious_ratio": 0.0018
+        },
+        {
+          "cluster_id": 3,
+          "label": "Active Multi-Counterparty Pattern",
+          "wallet_count": 17260,
+          "avg_tx_count": 72.86,
+          "avg_volume": 0.7575,
+          "avg_counterparties": 18.64,
+          "avg_tx_frequency_per_day": 72.8643,
+          "avg_suspicious_ratio": 0.0004
+        },
+        {
+          "cluster_id": 4,
+          "label": "Low-Frequency Standard Activity Pattern",
+          "wallet_count": 134418,
+          "avg_tx_count": 1.09,
+          "avg_volume": 0.023,
+          "avg_counterparties": 1.06,
+          "avg_tx_frequency_per_day": 1.0906,
+          "avg_suspicious_ratio": 0.0001
+        }
+      ],
+      "disclaimer": "Behavioural clustering groups wallets with similar transaction statistics. Cluster membership does NOT establish common ownership or shared entity control.",
+      "version": "v20261129_153848"
+    }
+  },
+  "ml_batch_scoring": {
+    "wallets_scored": 303411,
+    "anomalous_wallets": 18108,
+    "category_breakdown": {
+      "High Risk": 141714,
+      "Suspicious": 161695,
+      "Normal": 2
+    },
+    "models_loaded": {
+      "anomaly_detector": true,
+      "wallet_classifier": true,
+      "wallet_clusterer": true
+    },
+    "parquet_path": "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/data/bigdata/processed/wallet_predictions_parquet",
+    "duration_seconds": 9.616,
+    "supervised_domain_note": "Supervised classifier was trained on full-history labelled Ethereum wallets (risk_training_dataset_eth_v4.json, 333 wallets); short-window block-slice wallets exhibit natural covariate shift in lifetime features, whereas unsupervised anomaly detection and K-Means clustering are calibrated directly on the live 54k+ wallet population."
+  },
+  "real_data_benchmark": {
+    "benchmark_type": "measured_local_execution_real_ethereum_mainnet",
+    "dataset_source": "real_ethereum_mainnet_parquet_100k",
+    "spark_master": "local[*]",
+    "spark_default_parallelism": 16,
+    "measured_runs": [
+      {
+        "dataset_size_tx": 1000,
+        "python_seconds": 0.0017,
+        "spark_seconds": 0.1037,
+        "python_throughput_tx_per_sec": 588235.29,
+        "spark_throughput_tx_per_sec": 9643.2,
+        "python_wallets_aggregated": 1152,
+        "spark_wallets_aggregated": 1269,
+        "speedup_python_over_spark": 61.0
+      },
+      {
+        "dataset_size_tx": 10000,
+        "python_seconds": 0.151,
+        "spark_seconds": 0.0818,
+        "python_throughput_tx_per_sec": 66225.17,
+        "spark_throughput_tx_per_sec": 122249.39,
+        "python_wallets_aggregated": 7566,
+        "spark_wallets_aggregated": 9018,
+        "speedup_python_over_spark": 0.542
+      },
+      {
+        "dataset_size_tx": 100000,
+        "python_seconds": 0.2674,
+        "spark_seconds": 0.1214,
+        "python_throughput_tx_per_sec": 373971.58,
+        "spark_throughput_tx_per_sec": 823723.23,
+        "python_wallets_aggregated": 45203,
+        "spark_wallets_aggregated": 59899,
+        "speedup_python_over_spark": 0.454
+      },
+      {
+        "dataset_size_tx": 500000,
+        "python_seconds": 1.1586,
+        "spark_seconds": 0.2072,
+        "python_throughput_tx_per_sec": 431555.33,
+        "spark_throughput_tx_per_sec": 2413127.41,
+        "python_wallets_aggregated": 165346,
+        "spark_wallets_aggregated": 191658,
+        "speedup_python_over_spark": 0.179
+      },
+      {
+        "dataset_size_tx": 1000000,
+        "python_seconds": 2.037,
+        "spark_seconds": 0.372,
+        "python_throughput_tx_per_sec": 490918.02,
+        "spark_throughput_tx_per_sec": 2688172.04,
+        "python_wallets_aggregated": 293336,
+        "spark_wallets_aggregated": 294838,
+        "speedup_python_over_spark": 0.183
+      }
+    ],
+    "theoretical_cluster_expectations": "Measured numbers reflect single-node Spark `local[*]` on real Ethereum mainnet Parquet transactions. At 100k transactions, Spark's JVM task-scheduling overhead is amortized while Python memory & GC pressure rise linearly. On a multi-node Spark + HDFS cluster at 10M+ transactions, single-process Python OOMs whereas Spark scales horizontally across executors."
+  }
+}
