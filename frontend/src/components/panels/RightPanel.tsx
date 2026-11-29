@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
-import { Briefcase, CircleCheck, Copy, ExternalLink, ShieldAlert, WalletCards, Building2 } from 'lucide-react';
+import { Briefcase, CircleCheck, Copy, Cpu, ExternalLink, ShieldAlert, WalletCards, Building2 } from 'lucide-react';
 import type { GraphNode } from '@/components/graph/GraphCanvas';
+import type { WalletMLIntelligence } from '@/lib/api';
 
 interface Analysis {
   wallet_address: string;
@@ -40,6 +41,7 @@ interface Analysis {
     } | null;
     score_breakdown?: Record<string, unknown>;
   } | null;
+  ml_intelligence?: WalletMLIntelligence | null;
 }
 
 interface Props {
@@ -304,6 +306,39 @@ export default function RightPanel({ selectedNode, analysis, phase = 'ready', va
                     ))}
                   </div>
                 )}
+              </div>
+            )}
+
+            {analysis?.ml_intelligence?.available && (
+              <div className="panel" style={{ padding: 12, border: '1px solid var(--line-strong)', borderRadius: 5, marginTop: 10 }}>
+                <div className="panel-title" style={{ marginBottom: 10 }}>
+                  <Cpu size={14} color="var(--info)" /> Spark ML Intelligence
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 5 }}>
+                  <span style={{ color: 'var(--ink-2)' }}>Spark anomaly score</span>
+                  <strong className="mono" style={{ color: analysis.ml_intelligence.anomaly_detection?.is_anomalous ? 'var(--crit)' : 'var(--ink-1)' }}>
+                    {analysis.ml_intelligence.anomaly_detection?.anomaly_score != null
+                      ? `${analysis.ml_intelligence.anomaly_detection.anomaly_score}/100`
+                      : '—'}
+                  </strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 5 }}>
+                  <span style={{ color: 'var(--ink-2)' }}>Predicted category</span>
+                  <strong style={{ color: 'var(--accent)' }}>
+                    {analysis.ml_intelligence.classification?.predicted_category ?? '—'}
+                  </strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 6 }}>
+                  <span style={{ color: 'var(--ink-2)' }}>Behavioural cluster</span>
+                  <strong className="mono" style={{ color: 'var(--info)' }}>
+                    {analysis.ml_intelligence.clustering?.cluster_id != null
+                      ? `#${analysis.ml_intelligence.clustering.cluster_id}`
+                      : '—'}
+                  </strong>
+                </div>
+                <div style={{ fontSize: 10, color: 'var(--ink-3)', lineHeight: 1.4 }}>
+                  Independent of VASP attribution confidence; behavioural clusters do not establish common ownership.
+                </div>
               </div>
             )}
           </>

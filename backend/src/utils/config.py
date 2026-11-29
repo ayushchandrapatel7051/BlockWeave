@@ -105,7 +105,30 @@ class Settings(BaseSettings):
     # Feature Flags
     ENABLE_3D_GRAPH: bool = Field(default=True)
     ENABLE_LIVE_MONITORING: bool = Field(default=True)
-    ENABLE_ML_PATTERNS: bool = Field(default=False)
+    ENABLE_ML_PATTERNS: bool = Field(default=True)
+
+    # Hadoop HDFS & Apache Spark (Big Data Layer)
+    HDFS_NAMENODE_URL: str = Field(default="hdfs://localhost:9000")
+    HDFS_WEBHDFS_URL: str = Field(default="http://localhost:9870")
+    HDFS_USER: str = Field(default="hadoop")
+    HDFS_BASE_PATH: str = Field(default="/blockweave")
+    HDFS_TIMEOUT_SECONDS: int = Field(default=5)
+    BIGDATA_LOCAL_FALLBACK_DIR: str = Field(default="data/bigdata")
+    BIGDATA_ALLOW_LOCAL_FALLBACK: bool = Field(default=True)
+
+    SPARK_MASTER_URL: str = Field(default="local[*]")
+    SPARK_APP_NAME: str = Field(default="BlockWeave-Analytics")
+    SPARK_DRIVER_MEMORY: str = Field(default="1g")
+    SPARK_EXECUTOR_MEMORY: str = Field(default="1g")
+    SPARK_SHUFFLE_PARTITIONS: int = Field(default=8)
+
+    # Spark MLlib artifacts & evaluation reports
+    BIGDATA_ML_MODEL_DIR: str = Field(default="models/spark_ml")
+    BIGDATA_REPORTS_DIR: str = Field(default="docs/bigdata_reports")
+
+    # Authentication toggle (false preserves existing unauthenticated MVP behavior;
+    # when true, Bearer JWT tokens issued with SECRET_KEY are enforced).
+    AUTH_REQUIRED: bool = Field(default=False)
 
     class Config:
         env_file = ".env"

@@ -154,3 +154,24 @@ class SanctionedAddress(Base):
     source = Column(String(255), nullable=True)
     listed_date = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class BigDataJob(Base):
+    """Execution record for asynchronous Hadoop/Spark analytics and ML jobs."""
+
+    __tablename__ = "bigdata_jobs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    job_type = Column(String(64), nullable=False, index=True)
+    status = Column(String(32), nullable=False, default="queued", index=True)  # queued, running, completed, failed
+    network = Column(String(32), nullable=True)
+    progress_message = Column(String(500), nullable=True)
+    records_processed = Column(Integer, nullable=True)
+    duration_seconds = Column(DECIMAL(12, 4), nullable=True)
+    parameters = Column(JSON, nullable=True)
+    result = Column(JSON, nullable=True)
+    error_message = Column(Text, nullable=True)
+    submitted_by = Column(String(120), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)

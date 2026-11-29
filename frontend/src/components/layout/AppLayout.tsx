@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Bell, BookOpen, BriefcaseBusiness, CircleHelp, Eye, List, Map, Network, Search, Settings } from 'lucide-react';
+import { Bell, BookOpen, BriefcaseBusiness, CircleHelp, Cpu, Eye, List, Map, Network, Search, Settings } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
 import NotificationsPanel from '@/components/ui/NotificationsPanel';
 import HelpModal from '@/components/ui/HelpModal';
@@ -34,6 +34,7 @@ function Topbar({
     { label: 'Overview', path: '/' },
     { label: 'Cases', path: '/cases' },
     { label: 'Graph', path: '/graph' },
+    { label: 'Big Data & ML', path: '/bigdata' },
     { label: 'Map', path: '/map' },
     { label: 'Feeds', path: '/feeds' },
     { label: 'Analytics', path: '/analytics' },
@@ -82,6 +83,7 @@ function Rail() {
   const items = [
     { Icon: BriefcaseBusiness, badge: '12', path: '/', label: 'Overview' },
     { Icon: Network, badge: '', path: '/graph', label: 'Graph' },
+    { Icon: Cpu, badge: '', path: '/bigdata', label: 'Big Data & ML Intelligence' },
     { Icon: Map, badge: '', path: '/map', label: 'Map' },
     { Icon: List, badge: '', path: '/cases', label: 'Cases' },
     { Icon: Eye, badge: '3', path: '/watchlist', label: 'Watchlist' },

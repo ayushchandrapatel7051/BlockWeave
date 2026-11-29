@@ -121,7 +121,7 @@ async def health_check():
 
 
 # API v1 routes
-from src.api.routes import analysis, cases
+from src.api.routes import analysis, bigdata, cases
 
 app.include_router(
     analysis.router,
@@ -133,6 +133,12 @@ app.include_router(
     cases.router,
     prefix=f"/api/{settings.API_VERSION}",
     tags=["Cases"]
+)
+
+app.include_router(
+    bigdata.router,
+    prefix=f"/api/{settings.API_VERSION}",
+    tags=["BigData & ML"]
 )
 
 

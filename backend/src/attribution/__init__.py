@@ -517,6 +517,77 @@ class AttributionService:
             "last_active": wallet_info.last_active.isoformat() if wallet_info.last_active else None
         }
 
+    def enrich_with_spark_ml(
+        self,
+        wallet_address: str,
+        chain: str,
+        transactions: Optional[List[Any]] = None,
+        graph: Optional[Dict[str, Any]] = None,
+        attribution: Optional[Dict[str, Any]] = None,
+        ingest_to_hdfs: bool = True,
+    ) -> Dict[str, Any]:
+        """Combine Spark ML behavioural intelligence with graph/VASP attribution context.
+
+        Architectural invariant:
+            ML anomaly scores, classifications, and behavioural clusters are kept
+            strictly separate from VASP attribution confidence. An anomaly score
+            or behavioural cluster NEVER establishes VASP ownership.
+        """
+        from src.ml.prediction_service import WalletMLPredictionService
+
+        suspicious_addrs: List[str] = []
+        try:
+            from src.models import SanctionedAddress
+
+            rows = (
+                self.db.query(SanctionedAddress.address)
+                .filter(SanctionedAddress.chain == chain.lower())
+                .all()
+            )
+            suspicious_addrs = [r[0].lower() for r in rows if r and r[0]]
+        except Exception as exc:
+            logger.debug(f"Could not query sanctioned addresses for Spark ML context: {exc}")
+
+        ml_service = WalletMLPredictionService()
+        ml_result = ml_service.predict_wallet(
+            wallet_address=wallet_address,
+            network=chain,
+            transactions=transactions,
+            suspicious_addresses=suspicious_addrs,
+            ingest_to_hdfs=ingest_to_hdfs,
+        )
+
+        # Persist ML annotations onto Neo4j Wallet node (additive, never altering VASP edges)
+        if ml_result.get("available"):
+            try:
+                get_graph_store().annotate_wallet_ml(wallet_address, chain, ml_result)
+            except Exception as exc:
+                logger.debug(f"Neo4j ML annotation skipped: {exc}")
+
+        neo4j_vasp_context = get_graph_store().get_wallet_vasp_relationships(
+            wallet_address, chain
+        )
+
+        # Combine graph evidence and ML signals while keeping VASP confidence strictly separate
+        attr_data = attribution or {}
+        graph_data = graph or {}
+        ml_result["graph_vasp_context"] = {
+            "vasp_attributed": bool(attr_data.get("vasp_name")),
+            "vasp_name": attr_data.get("vasp_name"),
+            "vasp_attribution_confidence": attr_data.get("confidence_score"),
+            "vasp_hops": attr_data.get("hops"),
+            "graph_node_count": graph_data.get("node_count", len(graph_data.get("nodes") or [])),
+            "graph_edge_count": graph_data.get("edge_count", len(graph_data.get("edges") or [])),
+            "neo4j_connected_vasps": neo4j_vasp_context.get("connected_vasps", []),
+            "separation_policy": (
+                "VASP attribution confidence is derived exclusively from traced on-chain "
+                "graph paths and verified VASP cluster records. Spark ML anomaly scores and "
+                "behavioural clusters are independent risk intelligence metrics and never "
+                "establish VASP ownership on their own."
+            ),
+        }
+        return ml_result
+
     def _calculate_wallet_age(self, wallet_info: WalletInfo) -> Optional[int]:
         """Calculate wallet age in days."""
         if wallet_info.first_seen:

@@ -1,0 +1,931 @@
+{
+  "generated_at": "2026-11-29T14:34:07.401447Z",
+  "dataset_provenance": "BlockWeave genuine harvested Ethereum dataset (risk_training_dataset_eth_v4.json, 333 real wallets: sanctions/exploit registry vs ambient mainnet)",
+  "supervised": {
+    "dataset_provenance": "BlockWeave genuine harvested Ethereum dataset (risk_training_dataset_eth_v4.json, 333 real wallets: sanctions/exploit registry vs ambient mainnet)",
+    "total_samples": 333,
+    "train_samples": 255,
+    "test_samples": 78,
+    "num_classes": 2,
+    "class_distribution": {
+      "1": 160,
+      "0": 173
+    },
+    "feature_columns": [
+      "total_incoming_tx",
+      "total_outgoing_tx",
+      "total_tx_count",
+      "total_incoming_volume",
+      "total_outgoing_volume",
+      "total_volume",
+      "avg_tx_amount",
+      "max_tx_amount",
+      "std_tx_amount",
+      "unique_counterparties",
+      "tx_frequency_per_day",
+      "incoming_to_outgoing_volume_ratio",
+      "avg_time_between_tx_sec",
+      "suspicious_interaction_count",
+      "suspicious_interaction_ratio",
+      "active_span_days"
+    ],
+    "best_algorithm": "random_forest",
+    "best_metrics": {
+      "algorithm": "random_forest",
+      "training_time_seconds": 3.4933,
+      "inference_time_seconds": 2.2086,
+      "inference_ms_per_wallet": 28.315,
+      "feature_importances": {
+        "total_incoming_tx": 0.0284,
+        "total_outgoing_tx": 0.04678,
+        "total_tx_count": 0.0203,
+        "total_incoming_volume": 0.03029,
+        "total_outgoing_volume": 0.06637,
+        "total_volume": 0.03241,
+        "avg_tx_amount": 0.05515,
+        "max_tx_amount": 0.02243,
+        "std_tx_amount": 0.04651,
+        "unique_counterparties": 0.05373,
+        "tx_frequency_per_day": 0.03988,
+        "incoming_to_outgoing_volume_ratio": 0.07997,
+        "avg_time_between_tx_sec": 0.04054,
+        "suspicious_interaction_count": 0.17626,
+        "suspicious_interaction_ratio": 0.17668,
+        "active_span_days": 0.08431
+      },
+      "accuracy": 0.8205,
+      "precision": 0.8262,
+      "recall": 0.8205,
+      "f1_score": 0.8212,
+      "roc_auc": 0.874,
+      "confusion_matrix": [
+        [
+          29,
+          5
+        ],
+        [
+          9,
+          35
+        ]
+      ],
+      "class_labels": [
+        "Normal",
+        "High Risk"
+      ],
+      "roc_curve": [
+        {
+          "fpr": 0.0,
+          "tpr": 0.0,
+          "threshold": 1.0
+        },
+        {
+          "fpr": 0.0,
+          "tpr": 0.1591,
+          "threshold": 1.0
+        },
+        {
+          "fpr": 0.0,
+          "tpr": 0.2045,
+          "threshold": 0.9972
+        },
+        {
+          "fpr": 0.0,
+          "tpr": 0.2727,
+          "threshold": 0.9847
+        },
+        {
+          "fpr": 0.0,
+          "tpr": 0.3636,
+          "threshold": 0.9833
+        },
+        {
+          "fpr": 0.0,
+          "tpr": 0.5909,
+          "threshold": 0.8667
+        },
+        {
+          "fpr": 0.0294,
+          "tpr": 0.5909,
+          "threshold": 0.864
+        },
+        {
+          "fpr": 0.0294,
+          "tpr": 0.6136,
+          "threshold": 0.8127
+        },
+        {
+          "fpr": 0.0588,
+          "tpr": 0.6136,
+          "threshold": 0.7707
+        },
+        {
+          "fpr": 0.0588,
+          "tpr": 0.6591,
+          "threshold": 0.7259
+        },
+        {
+          "fpr": 0.0882,
+          "tpr": 0.6591,
+          "threshold": 0.6849
+        },
+        {
+          "fpr": 0.0882,
+          "tpr": 0.75,
+          "threshold": 0.5964
+        },
+        {
+          "fpr": 0.1176,
+          "tpr": 0.75,
+          "threshold": 0.5922
+        },
+        {
+          "fpr": 0.1176,
+          "tpr": 0.7727,
+          "threshold": 0.5867
+        },
+        {
+          "fpr": 0.1471,
+          "tpr": 0.7727,
+          "threshold": 0.5622
+        },
+        {
+          "fpr": 0.1471,
+          "tpr": 0.8182,
+          "threshold": 0.4755
+        },
+        {
+          "fpr": 0.2059,
+          "tpr": 0.8182,
+          "threshold": 0.2839
+        },
+        {
+          "fpr": 0.2059,
+          "tpr": 0.8409,
+          "threshold": 0.2433
+        },
+        {
+          "fpr": 0.2941,
+          "tpr": 0.8409,
+          "threshold": 0.2172
+        },
+        {
+          "fpr": 0.2941,
+          "tpr": 0.8636,
+          "threshold": 0.1683
+        },
+        {
+          "fpr": 0.4412,
+          "tpr": 0.8636,
+          "threshold": 0.135
+        },
+        {
+          "fpr": 0.4412,
+          "tpr": 0.9091,
+          "threshold": 0.128
+        },
+        {
+          "fpr": 0.5882,
+          "tpr": 0.9091,
+          "threshold": 0.1177
+        },
+        {
+          "fpr": 0.5882,
+          "tpr": 0.9318,
+          "threshold": 0.1175
+        },
+        {
+          "fpr": 0.7353,
+          "tpr": 0.9318,
+          "threshold": 0.1097
+        },
+        {
+          "fpr": 0.7353,
+          "tpr": 0.9545,
+          "threshold": 0.1094
+        },
+        {
+          "fpr": 0.9412,
+          "tpr": 0.9545,
+          "threshold": 0.095
+        },
+        {
+          "fpr": 0.9412,
+          "tpr": 0.9773,
+          "threshold": 0.0905
+        },
+        {
+          "fpr": 0.9706,
+          "tpr": 0.9773,
+          "threshold": 0.0887
+        },
+        {
+          "fpr": 1.0,
+          "tpr": 1.0,
+          "threshold": 0.0835
+        }
+      ]
+    },
+    "model_comparison": [
+      {
+        "algorithm": "random_forest",
+        "training_time_seconds": 3.4933,
+        "inference_time_seconds": 2.2086,
+        "inference_ms_per_wallet": 28.315,
+        "feature_importances": {
+          "total_incoming_tx": 0.0284,
+          "total_outgoing_tx": 0.04678,
+          "total_tx_count": 0.0203,
+          "total_incoming_volume": 0.03029,
+          "total_outgoing_volume": 0.06637,
+          "total_volume": 0.03241,
+          "avg_tx_amount": 0.05515,
+          "max_tx_amount": 0.02243,
+          "std_tx_amount": 0.04651,
+          "unique_counterparties": 0.05373,
+          "tx_frequency_per_day": 0.03988,
+          "incoming_to_outgoing_volume_ratio": 0.07997,
+          "avg_time_between_tx_sec": 0.04054,
+          "suspicious_interaction_count": 0.17626,
+          "suspicious_interaction_ratio": 0.17668,
+          "active_span_days": 0.08431
+        },
+        "accuracy": 0.8205,
+        "precision": 0.8262,
+        "recall": 0.8205,
+        "f1_score": 0.8212,
+        "roc_auc": 0.874,
+        "confusion_matrix": [
+          [
+            29,
+            5
+          ],
+          [
+            9,
+            35
+          ]
+        ],
+        "class_labels": [
+          "Normal",
+          "High Risk"
+        ],
+        "roc_curve": [
+          {
+            "fpr": 0.0,
+            "tpr": 0.0,
+            "threshold": 1.0
+          },
+          {
+            "fpr": 0.0,
+            "tpr": 0.1591,
+            "threshold": 1.0
+          },
+          {
+            "fpr": 0.0,
+            "tpr": 0.2045,
+            "threshold": 0.9972
+          },
+          {
+            "fpr": 0.0,
+            "tpr": 0.2727,
+            "threshold": 0.9847
+          },
+          {
+            "fpr": 0.0,
+            "tpr": 0.3636,
+            "threshold": 0.9833
+          },
+          {
+            "fpr": 0.0,
+            "tpr": 0.5909,
+            "threshold": 0.8667
+          },
+          {
+            "fpr": 0.0294,
+            "tpr": 0.5909,
+            "threshold": 0.864
+          },
+          {
+            "fpr": 0.0294,
+            "tpr": 0.6136,
+            "threshold": 0.8127
+          },
+          {
+            "fpr": 0.0588,
+            "tpr": 0.6136,
+            "threshold": 0.7707
+          },
+          {
+            "fpr": 0.0588,
+            "tpr": 0.6591,
+            "threshold": 0.7259
+          },
+          {
+            "fpr": 0.0882,
+            "tpr": 0.6591,
+            "threshold": 0.6849
+          },
+          {
+            "fpr": 0.0882,
+            "tpr": 0.75,
+            "threshold": 0.5964
+          },
+          {
+            "fpr": 0.1176,
+            "tpr": 0.75,
+            "threshold": 0.5922
+          },
+          {
+            "fpr": 0.1176,
+            "tpr": 0.7727,
+            "threshold": 0.5867
+          },
+          {
+            "fpr": 0.1471,
+            "tpr": 0.7727,
+            "threshold": 0.5622
+          },
+          {
+            "fpr": 0.1471,
+            "tpr": 0.8182,
+            "threshold": 0.4755
+          },
+          {
+            "fpr": 0.2059,
+            "tpr": 0.8182,
+            "threshold": 0.2839
+          },
+          {
+            "fpr": 0.2059,
+            "tpr": 0.8409,
+            "threshold": 0.2433
+          },
+          {
+            "fpr": 0.2941,
+            "tpr": 0.8409,
+            "threshold": 0.2172
+          },
+          {
+            "fpr": 0.2941,
+            "tpr": 0.8636,
+            "threshold": 0.1683
+          },
+          {
+            "fpr": 0.4412,
+            "tpr": 0.8636,
+            "threshold": 0.135
+          },
+          {
+            "fpr": 0.4412,
+            "tpr": 0.9091,
+            "threshold": 0.128
+          },
+          {
+            "fpr": 0.5882,
+            "tpr": 0.9091,
+            "threshold": 0.1177
+          },
+          {
+            "fpr": 0.5882,
+            "tpr": 0.9318,
+            "threshold": 0.1175
+          },
+          {
+            "fpr": 0.7353,
+            "tpr": 0.9318,
+            "threshold": 0.1097
+          },
+          {
+            "fpr": 0.7353,
+            "tpr": 0.9545,
+            "threshold": 0.1094
+          },
+          {
+            "fpr": 0.9412,
+            "tpr": 0.9545,
+            "threshold": 0.095
+          },
+          {
+            "fpr": 0.9412,
+            "tpr": 0.9773,
+            "threshold": 0.0905
+          },
+          {
+            "fpr": 0.9706,
+            "tpr": 0.9773,
+            "threshold": 0.0887
+          },
+          {
+            "fpr": 1.0,
+            "tpr": 1.0,
+            "threshold": 0.0835
+          }
+        ]
+      },
+      {
+        "algorithm": "gradient_boosted_trees",
+        "training_time_seconds": 9.378,
+        "inference_time_seconds": 1.1531,
+        "inference_ms_per_wallet": 14.783,
+        "feature_importances": {
+          "total_incoming_tx": 0.05049,
+          "total_outgoing_tx": 0.08243,
+          "total_tx_count": 0.03539,
+          "total_incoming_volume": 0.0398,
+          "total_outgoing_volume": 0.04824,
+          "total_volume": 0.00419,
+          "avg_tx_amount": 0.02314,
+          "max_tx_amount": 0.02544,
+          "std_tx_amount": 0.04905,
+          "unique_counterparties": 0.12341,
+          "tx_frequency_per_day": 0.03043,
+          "incoming_to_outgoing_volume_ratio": 0.16308,
+          "avg_time_between_tx_sec": 0.05718,
+          "suspicious_interaction_count": 0.11582,
+          "suspicious_interaction_ratio": 0.04627,
+          "active_span_days": 0.10563
+        },
+        "accuracy": 0.8077,
+        "precision": 0.8159,
+        "recall": 0.8077,
+        "f1_score": 0.8085,
+        "roc_auc": 0.8576,
+        "confusion_matrix": [
+          [
+            29,
+            5
+          ],
+          [
+            10,
+            34
+          ]
+        ],
+        "class_labels": [
+          "Normal",
+          "High Risk"
+        ],
+        "roc_curve": [
+          {
+            "fpr": 0.0,
+            "tpr": 0.0,
+            "threshold": 1.0
+          },
+          {
+            "fpr": 0.0,
+            "tpr": 0.0227,
+            "threshold": 0.9979
+          },
+          {
+            "fpr": 0.0,
+            "tpr": 0.2955,
+            "threshold": 0.9677
+          },
+          {
+            "fpr": 0.0,
+            "tpr": 0.3409,
+            "threshold": 0.9671
+          },
+          {
+            "fpr": 0.0,
+            "tpr": 0.6364,
+            "threshold": 0.958
+          },
+          {
+            "fpr": 0.0,
+            "tpr": 0.6818,
+            "threshold": 0.958
+          },
+          {
+            "fpr": 0.0882,
+            "tpr": 0.6818,
+            "threshold": 0.9132
+          },
+          {
+            "fpr": 0.0882,
+            "tpr": 0.7045,
+            "threshold": 0.9124
+          },
+          {
+            "fpr": 0.1176,
+            "tpr": 0.7045,
+            "threshold": 0.9088
+          },
+          {
+            "fpr": 0.1176,
+            "tpr": 0.7727,
+            "threshold": 0.6283
+          },
+          {
+            "fpr": 0.2059,
+            "tpr": 0.7727,
+            "threshold": 0.3247
+          },
+          {
+            "fpr": 0.2059,
+            "tpr": 0.7955,
+            "threshold": 0.2747
+          },
+          {
+            "fpr": 0.2647,
+            "tpr": 0.7955,
+            "threshold": 0.1999
+          },
+          {
+            "fpr": 0.2647,
+            "tpr": 0.8409,
+            "threshold": 0.1077
+          },
+          {
+            "fpr": 0.3529,
+            "tpr": 0.8409,
+            "threshold": 0.0925
+          },
+          {
+            "fpr": 0.3529,
+            "tpr": 0.8636,
+            "threshold": 0.0914
+          },
+          {
+            "fpr": 0.5,
+            "tpr": 0.8636,
+            "threshold": 0.0685
+          },
+          {
+            "fpr": 0.5,
+            "tpr": 0.8864,
+            "threshold": 0.0676
+          },
+          {
+            "fpr": 0.7059,
+            "tpr": 0.8864,
+            "threshold": 0.0488
+          },
+          {
+            "fpr": 0.7353,
+            "tpr": 0.9091,
+            "threshold": 0.0482
+          },
+          {
+            "fpr": 0.7941,
+            "tpr": 0.9091,
+            "threshold": 0.0468
+          },
+          {
+            "fpr": 0.7941,
+            "tpr": 0.9318,
+            "threshold": 0.0461
+          },
+          {
+            "fpr": 0.8529,
+            "tpr": 0.9318,
+            "threshold": 0.0456
+          },
+          {
+            "fpr": 0.8824,
+            "tpr": 0.9545,
+            "threshold": 0.045
+          },
+          {
+            "fpr": 0.8824,
+            "tpr": 0.9773,
+            "threshold": 0.0438
+          },
+          {
+            "fpr": 0.9706,
+            "tpr": 0.9773,
+            "threshold": 0.0417
+          },
+          {
+            "fpr": 0.9706,
+            "tpr": 1.0,
+            "threshold": 0.0388
+          },
+          {
+            "fpr": 1.0,
+            "tpr": 1.0,
+            "threshold": 0.0295
+          }
+        ]
+      },
+      {
+        "algorithm": "logistic_regression",
+        "training_time_seconds": 3.1075,
+        "inference_time_seconds": 1.0328,
+        "inference_ms_per_wallet": 13.241,
+        "feature_importances": {},
+        "accuracy": 0.7692,
+        "precision": 0.7949,
+        "recall": 0.7692,
+        "f1_score": 0.7692,
+        "roc_auc": 0.8583,
+        "confusion_matrix": [
+          [
+            30,
+            4
+          ],
+          [
+            14,
+            30
+          ]
+        ],
+        "class_labels": [
+          "Normal",
+          "High Risk"
+        ],
+        "roc_curve": [
+          {
+            "fpr": 0.0,
+            "tpr": 0.0,
+            "threshold": 1.0
+          },
+          {
+            "fpr": 0.0,
+            "tpr": 0.0227,
+            "threshold": 0.9994
+          },
+          {
+            "fpr": 0.0,
+            "tpr": 0.1818,
+            "threshold": 0.9329
+          },
+          {
+            "fpr": 0.0294,
+            "tpr": 0.1818,
+            "threshold": 0.8982
+          },
+          {
+            "fpr": 0.0294,
+            "tpr": 0.2273,
+            "threshold": 0.8791
+          },
+          {
+            "fpr": 0.0588,
+            "tpr": 0.2273,
+            "threshold": 0.8777
+          },
+          {
+            "fpr": 0.0588,
+            "tpr": 0.3864,
+            "threshold": 0.7041
+          },
+          {
+            "fpr": 0.0882,
+            "tpr": 0.3864,
+            "threshold": 0.704
+          },
+          {
+            "fpr": 0.0882,
+            "tpr": 0.5682,
+            "threshold": 0.6112
+          },
+          {
+            "fpr": 0.1176,
+            "tpr": 0.5682,
+            "threshold": 0.6048
+          },
+          {
+            "fpr": 0.1176,
+            "tpr": 0.75,
+            "threshold": 0.4591
+          },
+          {
+            "fpr": 0.1471,
+            "tpr": 0.75,
+            "threshold": 0.4591
+          },
+          {
+            "fpr": 0.1471,
+            "tpr": 0.7955,
+            "threshold": 0.3926
+          },
+          {
+            "fpr": 0.1765,
+            "tpr": 0.7955,
+            "threshold": 0.3895
+          },
+          {
+            "fpr": 0.1765,
+            "tpr": 0.8182,
+            "threshold": 0.3804
+          },
+          {
+            "fpr": 0.2059,
+            "tpr": 0.8182,
+            "threshold": 0.3536
+          },
+          {
+            "fpr": 0.2059,
+            "tpr": 0.8409,
+            "threshold": 0.3468
+          },
+          {
+            "fpr": 0.2353,
+            "tpr": 0.8409,
+            "threshold": 0.3312
+          },
+          {
+            "fpr": 0.2353,
+            "tpr": 0.8864,
+            "threshold": 0.3025
+          },
+          {
+            "fpr": 0.2647,
+            "tpr": 0.8864,
+            "threshold": 0.2972
+          },
+          {
+            "fpr": 0.2647,
+            "tpr": 0.9091,
+            "threshold": 0.2901
+          },
+          {
+            "fpr": 0.5294,
+            "tpr": 0.9091,
+            "threshold": 0.2506
+          },
+          {
+            "fpr": 0.5294,
+            "tpr": 0.9318,
+            "threshold": 0.2431
+          },
+          {
+            "fpr": 0.7059,
+            "tpr": 0.9318,
+            "threshold": 0.2291
+          },
+          {
+            "fpr": 0.7059,
+            "tpr": 0.9545,
+            "threshold": 0.2282
+          },
+          {
+            "fpr": 0.7353,
+            "tpr": 0.9545,
+            "threshold": 0.2253
+          },
+          {
+            "fpr": 0.7353,
+            "tpr": 1.0,
+            "threshold": 0.2192
+          },
+          {
+            "fpr": 1.0,
+            "tpr": 1.0,
+            "threshold": 0.1621
+          }
+        ]
+      }
+    ],
+    "measurement_type": "measured_holdout_evaluation",
+    "model_version": "v20261129_143356"
+  },
+  "anomaly_detection": {
+    "fit_summary": {
+      "algorithm": "spark_mllib_kmeans_distance",
+      "algorithm_note": "Spark MLlib 3.5 does not include a built-in Isolation Forest. Implemented distributed K-Means centroid-distance anomaly detection over standardized log-scaled wallet behavioural features.",
+      "k": 5,
+      "contamination": 0.15,
+      "training_wallets": 333,
+      "anomalous_wallets_in_train": 51,
+      "median_distance": 1.906656,
+      "threshold_distance": 3.528068,
+      "p95_distance": 4.697613,
+      "p99_distance": 10.418474,
+      "version": "v20261129_143401"
+    },
+    "spark_kmeans_distance_evaluation": {
+      "algorithm": "spark_mllib_kmeans_distance",
+      "test_samples": 333,
+      "positive_samples": 160,
+      "roc_auc": 0.794,
+      "pr_auc": 0.7879,
+      "precision": 0.8824,
+      "recall": 0.2812,
+      "f1_score": 0.4265,
+      "confusion_matrix": [
+        [
+          167,
+          6
+        ],
+        [
+          115,
+          45
+        ]
+      ]
+    },
+    "isolation_forest_comparison": {
+      "algorithm": "sklearn_isolation_forest",
+      "test_samples": 84,
+      "positive_samples": 40,
+      "roc_auc": 0.7778,
+      "pr_auc": 0.7385,
+      "precision": 0.8,
+      "recall": 0.3,
+      "f1_score": 0.4364,
+      "confusion_matrix": [
+        [
+          41,
+          3
+        ],
+        [
+          28,
+          12
+        ]
+      ]
+    }
+  },
+  "clustering": {
+    "algorithm": "spark_mllib_kmeans",
+    "k": 4,
+    "wallets_clustered": 333,
+    "silhouette_score": 0.4569,
+    "clusters": [
+      {
+        "cluster_id": 0,
+        "label": "High-Throughput Hub / Aggregator Pattern",
+        "wallet_count": 14,
+        "avg_tx_count": 193.36,
+        "avg_volume": 603.118,
+        "avg_counterparties": 69.0,
+        "avg_tx_frequency_per_day": 301.0236,
+        "avg_suspicious_ratio": 0.0133
+      },
+      {
+        "cluster_id": 1,
+        "label": "High-Throughput Hub / Aggregator Pattern",
+        "wallet_count": 38,
+        "avg_tx_count": 189.39,
+        "avg_volume": 71391.0677,
+        "avg_counterparties": 55.32,
+        "avg_tx_frequency_per_day": 0.2544,
+        "avg_suspicious_ratio": 0.0384
+      },
+      {
+        "cluster_id": 2,
+        "label": "Active Multi-Counterparty Pattern",
+        "wallet_count": 127,
+        "avg_tx_count": 37.65,
+        "avg_volume": 4.6859,
+        "avg_counterparties": 16.52,
+        "avg_tx_frequency_per_day": 0.1173,
+        "avg_suspicious_ratio": 0.0184
+      },
+      {
+        "cluster_id": 3,
+        "label": "High-Throughput Hub / Aggregator Pattern",
+        "wallet_count": 154,
+        "avg_tx_count": 278.72,
+        "avg_volume": 98.2014,
+        "avg_counterparties": 99.42,
+        "avg_tx_frequency_per_day": 0.3007,
+        "avg_suspicious_ratio": 0.009
+      }
+    ],
+    "disclaimer": "Behavioural clustering groups wallets with similar transaction statistics. Cluster membership does NOT establish common ownership or shared entity control.",
+    "version": "v20261129_143404"
+  },
+  "benchmark": {
+    "generated_at": "2026-11-29T14:34:07.396816Z",
+    "spark_master": "local[*]",
+    "spark_default_parallelism": 16,
+    "measurement_type": "measured_local_benchmark",
+    "measured_runs": [
+      {
+        "dataset_size_tx": 1000,
+        "wallets_aggregated": 200,
+        "python_wallets_aggregated": 200,
+        "python_seconds": 0.002,
+        "spark_seconds": 0.235,
+        "python_throughput_tx_per_sec": 496476.51,
+        "spark_throughput_tx_per_sec": 4254.78,
+        "spark_vs_python_speedup": 0.009
+      },
+      {
+        "dataset_size_tx": 5000,
+        "wallets_aggregated": 1000,
+        "python_wallets_aggregated": 1000,
+        "python_seconds": 0.0159,
+        "spark_seconds": 0.2522,
+        "python_throughput_tx_per_sec": 313573.99,
+        "spark_throughput_tx_per_sec": 19822.43,
+        "spark_vs_python_speedup": 0.063
+      },
+      {
+        "dataset_size_tx": 20000,
+        "wallets_aggregated": 4000,
+        "python_wallets_aggregated": 4000,
+        "python_seconds": 0.0813,
+        "spark_seconds": 0.2415,
+        "python_throughput_tx_per_sec": 246095.39,
+        "spark_throughput_tx_per_sec": 82806.93,
+        "spark_vs_python_speedup": 0.336
+      }
+    ],
+    "theoretical_scalability_notes": "In single-node local mode on small datasets (<50k rows), Spark incurs JVM task scheduling and Parquet serialization overhead, so single-threaded Python can be faster at small N. Spark's advantage is horizontal scaling across multi-worker executors and out-of-core Parquet partitioning when datasets exceed single-machine RAM (10M+ transactions)."
+  },
+  "charts": [
+    "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/docs/bigdata_reports/model_comparison.png",
+    "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/docs/bigdata_reports/roc_curves.png",
+    "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/docs/bigdata_reports/confusion_matrix.png",
+    "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/docs/bigdata_reports/spark_vs_python_benchmark.png"
+  ]
+}

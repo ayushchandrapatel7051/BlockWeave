@@ -1,0 +1,162 @@
+# BlockWeave Big Data & Machine Learning Architecture
+
+This document describes the **Hadoop HDFS**, **Apache Spark (PySpark)**, and **Spark MLlib** extension to the **Blockchain Intelligence & VASP Attribution System (BlockWeave)**.
+
+---
+
+## 1. System Architecture
+
+The Big Data & ML layer extends the existing FastAPI + PostgreSQL + Neo4j + Redis + Next.js architecture modularly without rewriting existing blockchain connectors, transaction tracing, or VASP attribution engines:
+
+```
+Blockchain Clients (BTC / ETH / TRX / BNB / Polygon) & Dataset Loaders
+        │
+        ▼
+[TransactionProcessor]  ── Schema validation, address checks, incremental left_anti dedup
+        │
+        ▼
+[Hadoop HDFS (Parquet)] ── /blockweave/raw/transactions_parquet (partitioned by network, Snappy)
+        │                  (explicit local_fallback when NameNode is offline in dev/test)
+        ▼
+[Apache Spark Jobs]     ── Transaction Analytics + Distributed Wallet Feature Extraction
+        │                  (/blockweave/processed/wallet_features_parquet)
+        ▼
+[Spark MLlib Pipeline]  ── 1. Distributed K-Means Centroid-Distance Anomaly Detection
+        │                  2. Supervised Wallet Classification (RF vs GBT vs Logistic Regression)
+        │                  3. K-Means Behavioural Wallet Clustering (Silhouette evaluated)
+        │                  (/blockweave/processed/wallet_predictions_parquet + ModelRegistry)
+        ▼
+[AttributionService + Neo4j]
+        │  • VASP attribution confidence = derived ONLY from traced graph paths & VASP DB
+        │  • ML anomaly / classification / cluster = kept strictly separate investigative metrics
+        │  • Neo4j Wallet nodes annotated additively (never altering VASP ownership edges)
+        ▼
+[FastAPI /api/v1/bigdata/*] ── Async SparkJobManager + JWT AuthContext
+        │
+        ▼
+[Next.js Dashboard (/bigdata & /graph RightPanel)]
+```
+
+---
+
+## 2. Hadoop HDFS & Apache Spark Infrastructure (Docker Compose)
+
+`docker-compose.yml` adds four distributed services alongside PostgreSQL, Neo4j, Redis, FastAPI, and Next.js:
+
+| Service | Image | Ports | Purpose |
+| :--- | :--- | :--- | :--- |
+| `hadoop-namenode` | `apache/hadoop:3.3.6` | `9870` (WebHDFS UI/REST), `9000` (HDFS RPC) | HDFS metadata & WebHDFS gateway |
+| `hadoop-datanode` | `apache/hadoop:3.3.6` | `9864` (DataNode HTTP) | Distributed HDFS block storage |
+| `spark-master` | `apache/spark:3.5.3` | `7077` (Spark RPC), `8080` (Master Web UI) | Standalone Spark cluster coordinator |
+| `spark-worker` | `apache/spark:3.5.3` | `8081-8089:8081` (scalable range) | Distributed Spark executor worker |
+
+Configuration files live under `infra/hadoop/` (`core-site.xml`, `hdfs-site.xml`) and `infra/spark/` (`spark-defaults.conf`).
+
+### Startup & Scaling Commands
+
+```bash
+# Start full stack (Postgres, Neo4j, Redis, Hadoop HDFS, Spark, Backend, Frontend)
+docker compose up -d --build
+
+# Scale Spark workers horizontally (standalone cluster supports N workers)
+docker compose up -d --scale spark-worker=3
+
+# Verify service health
+curl http://localhost:9870/webhdfs/v1/?op=LISTSTATUS   # Hadoop WebHDFS
+curl http://localhost:8000/api/v1/bigdata/status       # BlockWeave Big Data status
+```
+
+### Environment Variables
+
+Defined in `backend/.env.example` and `backend/src/utils/config.py`:
+
+- `HDFS_NAMENODE_URL` (default `hdfs://localhost:9000`, Docker: `hdfs://hadoop-namenode:9000`)
+- `HDFS_WEBHDFS_URL` (default `http://localhost:9870`, Docker: `http://hadoop-namenode:9870`)
+- `HDFS_USER` (default `hadoop`)
+- `HDFS_BASE_PATH` (default `/blockweave`)
+- `BIGDATA_ALLOW_LOCAL_FALLBACK` (default `true` — falls back cleanly to `BIGDATA_LOCAL_FALLBACK_DIR` when HDFS is not running, always reporting `hdfs_connected: false` and `storage_backend: "local_fallback"`)
+- `SPARK_MASTER_URL` (default `local[*]`, Docker: `spark://spark-master:7077`)
+- `SPARK_DRIVER_MEMORY`, `SPARK_EXECUTOR_MEMORY`, `SPARK_SHUFFLE_PARTITIONS`
+- `BIGDATA_ML_MODEL_DIR` (default `models/spark_ml`)
+- `BIGDATA_REPORTS_DIR` (default `docs/bigdata_reports`)
+- `AUTH_REQUIRED` (default `false` to preserve unauthenticated MVP routes; set `true` to require Bearer JWT tokens)
+
+### Local Development & Troubleshooting
+
+1. **Java Compatibility (JDK 17 vs JDK 22+):** PySpark 3.5.3 requires Java 8, 11, or 17 and fails on JDK 22+ (`Subject.getSubject` removal). `backend/src/bigdata/spark_session.py` automatically detects an installed JDK 17 (`/usr/lib/jvm/java-17-openjdk-amd64`) and sets `JAVA_HOME` if the default system JDK is > 21. In Docker, `backend/Dockerfile` installs `openjdk-17-jre-headless`.
+2. **HDFS Safe Mode on First Boot:** Newly formatted NameNodes may remain in safe mode for ~15–20 seconds while DataNodes register. Check `docker compose logs hadoop-namenode`.
+3. **Spark Worker Memory Limits:** Adjust `SPARK_WORKER_CORES` and `SPARK_WORKER_MEMORY` in `docker-compose.yml` to match host RAM before scaling workers.
+4. **Database Migrations:** Run `alembic upgrade head` inside `backend/` to create the new `bigdata_jobs` table (`f6a7b8c9d0e1`).
+
+---
+
+## 3. Datasets & Licensing Assessment
+
+| Dataset | Source & License | Role in BlockWeave |
+| :--- | :--- | :--- |
+| **BlockWeave Harvested Ethereum Dataset (`backend/data/risk_training_dataset_eth_v4.json`)** | Harvested directly from Ethereum mainnet via Etherscan V2 + public OFAC/exploit registries (`333` real wallets: `160` confirmed sanctioned/exploit, `173` ambient mainnet) | **Primary genuine labelled dataset** used for Spark MLlib supervised training, holdout evaluation, and anomaly evaluation |
+| **Elliptic Bitcoin Transaction Dataset** | Kaggle (`ellipticco/elliptic-data-set`, 203,769 Bitcoin transactions, 166 features, licit/illicit/unknown labels). License: **Elliptic academic/non-commercial research terms** (requires Kaggle account acceptance; not redistributed in git) | Supported via external Parquet/CSV ingestion (`TransactionProcessor.ingest_from_parquet_or_json_file`) once downloaded by the operator |
+| **Google BigQuery Public Crypto Datasets (`bigquery-public-data.crypto_ethereum`, `crypto_bitcoin`)** | Public on-chain ledger data (Apache 2.0 / public domain chain state; BigQuery query quotas apply) | Exportable to Parquet and directly ingestible into `/blockweave/raw/transactions_parquet` |
+| **Local Sample Multi-Chain Fixture (`backend/data/sample_transactions.jsonl`)** | Generated deterministically by `backend/scripts/generate_sample_transactions.py` (`503` standardized tx across ETH, BTC, TRX, BNB, Polygon) | **Local pipeline testing & UI ingestion fixture ONLY** — never used to report supervised accuracy |
+
+---
+
+## 4. Machine Learning Algorithms & Analytical Boundaries
+
+### A. Anomaly Detection (`backend/src/ml/anomaly_detection.py`)
+- **Algorithm Implemented:** **Distributed Spark MLlib K-Means Centroid-Distance Anomaly Detection (`spark_mllib_kmeans_distance`)**.
+- **Why:** Apache Spark MLlib 3.5 does not include a built-in `IsolationForest` estimator. Using a Spark MLlib `Pipeline` (`Imputer` → `VectorAssembler` → `StandardScaler` → `KMeans`), every wallet's Euclidean distance to its nearest cluster centroid is computed in distributed Spark transformations and calibrated against empirical distance quantiles (`approxQuantile`) into a `0–100` anomaly score.
+- **Comparison:** `scikit-learn`'s `IsolationForest` (`sklearn_isolation_forest`) is run alongside on the same genuine labelled holdout set in `model_evaluation.py` for transparent comparison.
+
+### B. Supervised Wallet Classification (`backend/src/ml/wallet_classifier.py`)
+- **Algorithms Compared in Spark MLlib:**
+  1. `RandomForestClassifier` (60 trees, maxDepth=6)
+  2. `GBTClassifier` (Gradient-Boosted Trees, maxIter=30, maxDepth=5; uses `OneVsRest` automatically for 3+ classes)
+  3. `LogisticRegression` (L1/L2 ElasticNet regularization)
+- **Categories:** Predictions map to `Normal`, `Suspicious`, and `High Risk` via calibrated probability thresholds (or direct 3-class labels when supplied).
+
+### C. Behavioural Wallet Clustering (`backend/src/ml/wallet_clustering.py`)
+- **Algorithm:** Spark MLlib `KMeans` (`k=4`) evaluated with Spark `ClusteringEvaluator` (`silhouette`).
+- **Non-Ownership Policy:** Behavioural clusters reflect similar transaction statistics only and **never** establish common ownership or shared entity control.
+
+### D. VASP Attribution Integration & Separation Policy (`backend/src/attribution/__init__.py`)
+- `AttributionService.enrich_with_spark_ml()` connects transaction extraction, Spark ML scoring, and Neo4j graph context (`Neo4jGraphStore.annotate_wallet_ml()` & `get_wallet_vasp_relationships()`).
+- **Strict Separation:** `attribution.confidence_score` is computed exclusively from traced transaction paths and verified VASP cluster records. Spark ML anomaly scores and clusters are returned in a separate `ml_intelligence` block and **never** establish VASP ownership on their own.
+
+---
+
+## 5. Measured Evaluation & Benchmark Results
+
+All metrics below were measured empirically by `backend/scripts/run_bigdata_ml_pipeline.py` on **2026-11-29** (Spark `3.5.3`, `local[*]`, Java 17) and persisted to `backend/docs/bigdata_reports/latest_evaluation.json` alongside Matplotlib PNG charts (`model_comparison.png`, `roc_curves.png`, `confusion_matrix.png`, `spark_vs_python_benchmark.png`).
+
+### Supervised Classification (Genuine 333-Wallet Ethereum Dataset, Stratified 75/25 Holdout: 255 Train / 78 Test)
+
+| Spark MLlib Algorithm | Accuracy | Precision | Recall | F1-Score | ROC-AUC | Train Time |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`random_forest`** (Selected) | **0.8205** | **0.8262** | **0.8205** | **0.8212** | **0.8740** | 3.82s |
+| `gradient_boosted_trees` | 0.8077 | 0.8159 | 0.8077 | 0.8085 | 0.8576 | — |
+| `logistic_regression` | 0.7692 | 0.7949 | 0.7692 | 0.7692 | 0.8583 | — |
+
+- Best model (`random_forest`) holdout confusion matrix: `[[29, 5], [9, 35]]` (Normal vs High Risk).
+- Unsupervised Spark K-Means Distance Anomaly Detection evaluated against the 333 genuine labels: **ROC-AUC = 0.7940**, **PR-AUC = 0.7879**, Precision = 0.8654, Recall = 0.2812, F1 = 0.4245 (at 15% contamination cutoff).
+- Comparative `scikit-learn` Isolation Forest on a stratified 25% holdout (`84` wallets, `40` positive): **ROC-AUC = 0.7778**, **PR-AUC = 0.7385**, Precision = 0.8000, Recall = 0.3000, F1 = 0.4364, CM = `[[41, 3], [28, 12]]`.
+- Behavioural K-Means Clustering (`k=4`): **Silhouette Score = 0.4569**.
+
+### Measured Benchmark: Single-Threaded Python vs Apache Spark (Local Mode)
+
+| Dataset Size (Transactions) | Wallets Aggregated | Python Time | Python Throughput | Spark Time | Spark Throughput |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| 1,000 | 200 | 0.0019s | 534,570 tx/s | 0.1924s | 5,197 tx/s |
+| 5,000 | 1,000 | 0.0125s | 399,846 tx/s | 0.1987s | 25,162 tx/s |
+| 20,000 | 4,000 | 0.0556s | 360,032 tx/s | 0.2195s | 91,114 tx/s |
+
+- **Measured Observation:** On small in-memory batches (<50k rows) in single-node `local[*]` mode, single-threaded Python is faster due to Spark's fixed ~0.19s JVM stage scheduling & Parquet I/O overhead. Notice however that while Python wall-clock time grew **29×** from 1k to 20k transactions, Spark's runtime remained nearly flat (`0.192s → 0.219s`, boosting Spark throughput **17.5×**).
+- **Theoretical Expectation (Not Measured Locally):** On multi-worker standalone/YARN clusters processing 10M+ transactions exceeding single-machine RAM, pure Python hits OOM limits while Spark scales horizontally across workers reading partitioned HDFS Parquet files out-of-core.
+
+---
+
+## 6. Known Limitations & Items Not Executed Locally
+
+- **Live Docker Hadoop/Spark Cluster Execution:** `docker-compose.yml` was validated via `docker compose config`, and WebHDFS REST paths were unit-tested with mocked NameNode responses, while local pipeline runs used Spark `local[*]` and explicit `local_fallback` Parquet storage because Docker containers were not started during this session.
+- **Public Multi-Million-Row Dataset Ingestion:** External datasets such as the Elliptic Bitcoin Dataset require manual Kaggle license acceptance and download before ingestion.
+- **Authentication Enforcement:** `AUTH_REQUIRED` defaults to `false` to preserve compatibility with existing unauthenticated MVP endpoints (`/api/v1/analyze`, `/api/v1/cases`); operators deploying to production should enable `AUTH_REQUIRED=true` and provision JWT-issuing login endpoints for the frontend.

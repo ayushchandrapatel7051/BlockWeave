@@ -288,6 +288,85 @@ class Neo4jGraphStore:
             logger.warning(f"Failed to read graph from Neo4j: {e}")
             return None
 
+    def annotate_wallet_ml(
+        self,
+        wallet_address: str,
+        chain: str,
+        ml_intelligence: Dict[str, Any],
+    ) -> bool:
+        """Additively annotate a Wallet node in Neo4j with ML intelligence properties.
+
+        Strictly sets investigative ML metadata properties on the Wallet node;
+        never creates or alters `(:VASP)-[:HAS_ADDRESS]->(:Wallet)` ownership edges.
+        """
+        if not ml_intelligence or not ml_intelligence.get("available"):
+            return False
+        anomaly = ml_intelligence.get("anomaly_detection") or {}
+        classification = ml_intelligence.get("classification") or {}
+        clustering = ml_intelligence.get("clustering") or {}
+        try:
+            with self._session() as session:
+                session.run(
+                    """
+                    MERGE (n:Wallet {address: $address, chain: $chain})
+                    SET n.ml_anomaly_score = $anomaly_score,
+                        n.ml_is_anomalous = $is_anomalous,
+                        n.ml_predicted_category = $predicted_category,
+                        n.ml_risk_probability = $risk_probability,
+                        n.ml_cluster_id = $cluster_id,
+                        n.ml_evaluated_at = $evaluated_at
+                    """,
+                    address=wallet_address.lower(),
+                    chain=chain.lower(),
+                    anomaly_score=anomaly.get("anomaly_score"),
+                    is_anomalous=anomaly.get("is_anomalous"),
+                    predicted_category=classification.get("predicted_category"),
+                    risk_probability=classification.get("risk_probability"),
+                    cluster_id=clustering.get("cluster_id"),
+                    evaluated_at=ml_intelligence.get("evaluated_at"),
+                )
+            return True
+        except Exception as exc:
+            logger.warning(f"Failed to annotate Neo4j wallet ML properties (non-fatal): {exc}")
+            return False
+
+    def get_wallet_vasp_relationships(
+        self, wallet_address: str, chain: str, max_hops: int = 3
+    ) -> Dict[str, Any]:
+        """Query Neo4j for known VASP relationships within `max_hops` of a wallet."""
+        addr = wallet_address.lower()
+        ch = chain.lower()
+        hops = max(1, min(int(max_hops), 5))
+        try:
+            with self._session() as session:
+                rows = session.run(
+                    f"""
+                    MATCH (w {{address: $address, chain: $chain}})
+                    OPTIONAL MATCH p = (w)-[:TRANSFERRED*1..{hops}]-(target)<-[:HAS_ADDRESS]-(v:VASP)
+                    WITH w, v, target, min(length(p)) AS min_hops
+                    WHERE v IS NOT NULL
+                    RETURN v.name AS vasp_name,
+                           target.address AS vasp_address,
+                           min_hops AS hops
+                    ORDER BY min_hops ASC
+                    LIMIT 10
+                    """,
+                    address=addr,
+                    chain=ch,
+                ).data()
+                return {
+                    "neo4j_available": True,
+                    "connected_vasps": rows,
+                    "connected_vasp_count": len(rows),
+                }
+        except Exception as exc:
+            logger.debug(f"Neo4j VASP relationship lookup unavailable: {exc}")
+            return {
+                "neo4j_available": False,
+                "connected_vasps": [],
+                "connected_vasp_count": 0,
+            }
+
     def close(self):
         if self._driver is not None:
             self._driver.close()

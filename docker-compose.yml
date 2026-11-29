@@ -37,6 +37,91 @@ services:
     command: redis-server --appendonly yes
     restart: unless-stopped
 
+  hadoop-namenode:
+    image: apache/hadoop:3.3.6
+    hostname: hadoop-namenode
+    command: ["hdfs", "namenode"]
+    environment:
+      ENSURE_NAMENODE_DIR: /tmp/hadoop-hadoop/dfs/name
+      CORE-SITE.XML_fs.defaultFS: hdfs://hadoop-namenode:9000
+      CORE-SITE.XML_hadoop.http.staticuser.user: hadoop
+      HDFS-SITE.XML_dfs.replication: "1"
+      HDFS-SITE.XML_dfs.webhdfs.enabled: "true"
+      HDFS-SITE.XML_dfs.permissions.enabled: "false"
+      HDFS-SITE.XML_dfs.namenode.rpc-bind-host: 0.0.0.0
+      HDFS-SITE.XML_dfs.namenode.servicerpc-bind-host: 0.0.0.0
+      HDFS-SITE.XML_dfs.namenode.http-bind-host: 0.0.0.0
+      HDFS-SITE.XML_dfs.client.use.datanode.hostname: "true"
+      HDFS-SITE.XML_dfs.datanode.use.datanode.hostname: "true"
+    ports:
+      - "9870:9870"
+      - "9000:9000"
+    volumes:
+      - hadoop_namenode_data:/tmp/hadoop-hadoop/dfs/name
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9870/webhdfs/v1/?op=LISTSTATUS || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  hadoop-datanode:
+    image: apache/hadoop:3.3.6
+    hostname: hadoop-datanode
+    command: ["hdfs", "datanode"]
+    environment:
+      CORE-SITE.XML_fs.defaultFS: hdfs://hadoop-namenode:9000
+      HDFS-SITE.XML_dfs.replication: "1"
+      HDFS-SITE.XML_dfs.webhdfs.enabled: "true"
+      HDFS-SITE.XML_dfs.permissions.enabled: "false"
+      HDFS-SITE.XML_dfs.client.use.datanode.hostname: "true"
+      HDFS-SITE.XML_dfs.datanode.use.datanode.hostname: "true"
+    ports:
+      - "9864:9864"
+    volumes:
+      - hadoop_datanode_data:/tmp/hadoop-hadoop/dfs/data
+    depends_on:
+      - hadoop-namenode
+    restart: unless-stopped
+
+  spark-master:
+    image: apache/spark:3.5.3
+    hostname: spark-master
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master", "--host", "spark-master", "--port", "7077", "--webui-port", "8080"]
+    environment:
+      SPARK_NO_DAEMONIZE: "true"
+      SPARK_MASTER_HOST: spark-master
+      SPARK_MASTER_PORT: "7077"
+      SPARK_MASTER_WEBUI_PORT: "8080"
+    ports:
+      - "7077:7077"
+      - "8080:8080"
+    volumes:
+      - ./infra/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ./data:/data
+    depends_on:
+      - hadoop-namenode
+    restart: unless-stopped
+
+  spark-worker:
+    image: apache/spark:3.5.3
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077", "--webui-port", "8081"]
+    environment:
+      SPARK_NO_DAEMONIZE: "true"
+      SPARK_WORKER_CORES: "2"
+      SPARK_WORKER_MEMORY: "2g"
+    # Use a port range (or omit host binding) so `docker compose up --scale spark-worker=3` works cleanly.
+    ports:
+      - "8081-8089:8081"
+    volumes:
+      - ./infra/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ./data:/data
+    depends_on:
+      - spark-master
+      - hadoop-namenode
+    restart: unless-stopped
+
   backend:
     build: ./backend
     # backend/.env is the authoritative source of config for the backend,
@@ -53,6 +138,11 @@ services:
       NEO4J_USER: neo4j
       NEO4J_PASSWORD: neo4j_password
       REDIS_URL: redis://redis:6379/0
+      HDFS_NAMENODE_URL: hdfs://hadoop-namenode:9000
+      HDFS_WEBHDFS_URL: http://hadoop-namenode:9870
+      HDFS_USER: hadoop
+      SPARK_MASTER_URL: spark://spark-master:7077
+      BIGDATA_LOCAL_FALLBACK_DIR: /data/bigdata
     ports:
       - "8000:8000"
     volumes:
@@ -63,6 +153,8 @@ services:
       - postgres
       - neo4j
       - redis
+      - hadoop-namenode
+      - spark-master
     restart: unless-stopped
 
   frontend:
@@ -84,3 +176,5 @@ volumes:
   postgres_data:
   neo4j_data:
   redis_data:
+  hadoop_namenode_data:
+  hadoop_datanode_data:

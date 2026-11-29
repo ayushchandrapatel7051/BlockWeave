@@ -3,6 +3,7 @@ Analysis API endpoints for wallet analysis and VASP attribution.
 POST /analyze returns immediately; the analysis runs as a background
 task and the client polls GET /analysis/{id} for progress.
 """
+import asyncio
 import uuid
 from datetime import datetime
 from typing import Optional
@@ -14,6 +15,7 @@ from src.database.session import get_db, SessionLocal
 from src.attribution import AttributionService
 from src.risk.scoring import RiskScorer
 from src.blockchain import BlockchainFactory
+from src.utils.config import settings
 from src.utils.logger import logger
 
 router = APIRouter()
@@ -159,6 +161,25 @@ async def run_analysis_task(
                     wallet_balance=wallet_info.get("balance"),
                 )
                 result["risk_assessment"] = risk_assessment
+
+                # Spark Big Data & ML enrichment (best-effort, offloaded to worker thread;
+                # kept strictly separate from VASP attribution confidence).
+                if settings.ENABLE_ML_PATTERNS and transactions:
+                    try:
+                        spark_ml_intel = await asyncio.to_thread(
+                            attribution_service.enrich_with_spark_ml,
+                            wallet_address,
+                            chain,
+                            transactions,
+                            graph_obj,
+                            result.get("attribution"),
+                            True,
+                        )
+                        result["risk_assessment"]["spark_ml_intelligence"] = spark_ml_intel
+                    except Exception as spark_ml_err:
+                        logger.warning(
+                            f"Spark ML enrichment skipped for {wallet_address}: {spark_ml_err}"
+                        )
 
                 # Stamp accurate root risk score & known threat metadata onto
                 # the root graph node so the UI tooltip never falls back to 0.
@@ -379,6 +400,11 @@ async def get_analysis_result(
                 "total_value_traced": float((graph or {}).get("total_value_traced") or 0.0),
             } if analysis.vasp_name else None,
             "risk_assessment": _risk_assessment_block(analysis),
+            "ml_intelligence": (
+                (analysis.risk_assessment or {}).get("spark_ml_intelligence")
+                if isinstance(analysis.risk_assessment, dict)
+                else None
+            ),
             "confidence_factors": {},
             "alternative_matches": [],
             "analysis_time": (analysis.completed_at - analysis.created_at).total_seconds() if analysis.completed_at else 0.0,
