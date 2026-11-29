@@ -27,7 +27,7 @@ venv\Scripts\activate     # Windows
 alembic upgrade head
 ```
 
-This will create all tables: `users`, `cases`, `analyses`, `vasp_clusters`, `sanctioned_addresses`
+This will create all tables: `users`, `cases`, `analyses`, `vasp_clusters`, `sanctioned_addresses`, `bigdata_jobs` (latest head: `f6a7b8c9d0e1`).
 
 ## 🔄 Workflow: Making Model Changes
 

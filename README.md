@@ -2,8 +2,10 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Next.js 14](https://img.shields.io/badge/Next.js-14-black)](https://nextjs.org/)
+[![Next.js](https://img.shields.io/badge/Next.js-React_18-black)](https://nextjs.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688.svg)](https://fastapi.tiangolo.com/)
+[![Apache Spark 3.5](https://img.shields.io/badge/Apache_Spark-3.5.3-E25A1C.svg)](https://spark.apache.org/)
+[![Hadoop HDFS 3.3](https://img.shields.io/badge/Hadoop_HDFS-3.3.6-FFCC00.svg)](https://hadoop.apache.org/)
 
 > **Automated Attribution of Unknown Cryptocurrency Wallets to Virtual Asset Service Providers (VASPs)**
 
@@ -19,6 +21,8 @@ This system automates the entire process:
 - **Wallet Analysis** - Deep inspection of cryptocurrency wallet addresses across multiple blockchains
 - **Transaction Tracing** - Multi-hop pathfinding through complex transaction networks
 - **VASP Attribution** - Automated identification of exchanges and service providers
+- **Distributed Big Data Analytics** - Hadoop HDFS Parquet storage and Apache Spark transaction processing
+- **Machine Learning Wallet Intelligence** - Spark MLlib anomaly detection, supervised classification (`Normal` / `Suspicious` / `High Risk`), and behavioural wallet clustering
 - **Risk Assessment** - Intelligent scoring based on transaction patterns and known threat indicators
 - **Investigation Reports** - Comprehensive, court-ready documentation
 
@@ -30,11 +34,12 @@ This system automates the entire process:
 - 🔍 **Automated VASP Attribution** - Identify exchanges linked to unknown wallets
 - 🌐 **Multi-Chain Support** - Bitcoin, Ethereum, Tron, BNB Chain, Polygon, and more
 - 🕸️ **Interactive Graph Visualization** - Network analysis with 2D/3D views
-- ⚡ **Real-Time Analysis** - Fast response times with intelligent caching
-- 📊 **Risk Scoring** - Automated classification based on transaction patterns
+- ⚡ **Distributed Transaction Processing** - Hadoop HDFS (Parquet) + Apache Spark incremental ingestion and behavioural feature extraction
+- 🤖 **Spark MLlib Wallet Intelligence** - Distributed anomaly detection, supervised wallet classification (Random Forest vs GBT vs Logistic Regression), and K-Means behavioural clustering
+- 📊 **Risk Scoring** - Automated classification combining deterministic threat intelligence, Neo4j graph evidence, and independent ML signals
 - 🔗 **Transaction Tracing** - Multi-hop pathfinding (configurable depth up to 10 hops)
 - 📄 **Investigation Reports** - Automated PDF/JSON report generation
-- 🔐 **Enterprise Security** - JWT authentication, role-based access control
+- 🔐 **Enterprise Security** - Optional JWT authentication (`AUTH_REQUIRED`), role-based access control
 
 ### Technical Highlights
 - **High Performance** - Handles 50+ concurrent analyses
@@ -50,44 +55,43 @@ This system automates the entire process:
 ### System Overview
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                    Frontend Layer                            │
-│              Next.js 14 + React 18 + TypeScript             │
-│                                                              │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐     │
-│  │  Dashboard   │  │  Graph View  │  │   Reports    │     │
-│  │              │  │   (2D/3D)    │  │              │     │
-│  └──────────────┘  └──────────────┘  └──────────────┘     │
-└─────────────────┬───────────────────────────────────────────┘
-                  │ REST API / WebSocket
-┌─────────────────▼───────────────────────────────────────────┐
-│                    Backend Layer                             │
-│                  FastAPI + Python 3.11                      │
-│                                                              │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐     │
-│  │   Wallet     │  │ Transaction  │  │    Risk      │     │
-│  │  Analysis    │  │    Tracer    │  │   Scoring    │     │
-│  └──────────────┘  └──────────────┘  └──────────────┘     │
-│                                                              │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐     │
-│  │     VASP     │  │  Blockchain  │  │    Report    │     │
-│  │ Attribution  │  │   API Client │  │  Generator   │     │
-│  └──────────────┘  └──────────────┘  └──────────────┘     │
-└─────────────────┬───────────────────────────────────────────┘
-                  │
-┌─────────────────▼───────────────────────────────────────────┐
-│                    Data Layer                                │
-│                                                              │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐     │
-│  │  PostgreSQL  │  │    Neo4j     │  │    Redis     │     │
-│  │  (Relational)│  │    (Graph)   │  │   (Cache)    │     │
-│  └──────────────┘  └──────────────┘  └──────────────┘     │
-│                                                              │
-│  • User Management    • Transaction    • Session Cache      │
-│  • Case Management      Graphs         • API Rate Limiting  │
-│  • VASP Clusters      • Wallet         • Task Queue         │
-│  • Sanctions List       Relationships                       │
-└──────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│                             Frontend Layer                              │
+│                    Next.js + React 18 + TypeScript                      │
+│                                                                         │
+│  ┌──────────────┐  ┌──────────────┐  ┌────────────────┐  ┌───────────┐ │
+│  │  Dashboard   │  │  Graph View  │  │ Big Data & ML  │  │  Reports  │ │
+│  │              │  │   (2D/3D)    │  │  (/bigdata)    │  │  & Cases  │ │
+│  └──────────────┘  └──────────────┘  └────────────────┘  └───────────┘ │
+└───────────────────────────────┬─────────────────────────────────────────┘
+                                │ REST API (/api/v1 & /api/v1/bigdata)
+┌───────────────────────────────▼─────────────────────────────────────────┐
+│                             Backend Layer                               │
+│                          FastAPI + Python 3.11                          │
+│                                                                         │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌─────────────┐ │
+│  │   Wallet     │  │ Transaction  │  │    VASP      │  │    Risk     │ │
+│  │  Analysis    │  │    Tracer    │  │ Attribution  │  │   Scoring   │ │
+│  └──────────────┘  └──────────────┘  └──────────────┘  └─────────────┘ │
+│                                                                         │
+│  ┌──────────────────────────────┐  ┌──────────────────────────────────┐ │
+│  │  Big Data & Async Spark Jobs │  │  Spark MLlib Intelligence Layer  │ │
+│  │  (HDFSClient, PySpark ETL)   │  │  (Anomaly, Classifier, K-Means)  │ │
+│  └──────────────────────────────┘  └──────────────────────────────────┘ │
+└───────────────────────────────┬─────────────────────────────────────────┘
+                                │
+┌───────────────────────────────▼─────────────────────────────────────────┐
+│                       Data & Distributed Compute Layer                  │
+│                                                                         │
+│  ┌────────────┐  ┌────────────┐  ┌──────────┐  ┌─────────────────────┐ │
+│  │ PostgreSQL │  │   Neo4j    │  │  Redis   │  │ Hadoop HDFS + Spark │ │
+│  │(Relational)│  │  (Graph)   │  │ (Cache)  │  │ (Parquet + MLlib)   │ │
+│  └────────────┘  └────────────┘  └──────────┘  └─────────────────────┘ │
+│                                                                         │
+│  • Cases/Jobs    • Tx Graphs     • Cache       • Partitioned Parquet   │
+│  • VASP DB       • Wallet/VASP   • Task Queue  • Distributed Features  │
+│  • Sanctions       Edges + ML                    & Model Registry      │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### Technology Stack
@@ -95,23 +99,25 @@ This system automates the entire process:
 **Backend**
 - **Framework**: FastAPI 0.115 (Python 3.11+)
 - **Databases**: PostgreSQL 15, Neo4j 5.15, Redis 7
+- **Big Data & Distributed Compute**: Apache Hadoop HDFS 3.3.6 (WebHDFS + Parquet/Snappy), Apache Spark 3.5.3 (PySpark + Spark SQL)
+- **Machine Learning**: Spark MLlib (`RandomForestClassifier`, `GBTClassifier`, `LogisticRegression`, `KMeans`), `scikit-learn` (behavioral risk ensemble + Isolation Forest baseline), `matplotlib`
 - **ORM**: SQLAlchemy 2.0 with Alembic migrations
-- **Task Queue**: Celery with Flower monitoring
+- **Task Queue & Async Jobs**: `SparkJobManager` worker pool, Celery with Flower monitoring
 - **APIs**: BlockCypher, Etherscan, TronGrid, PolygonScan, BscScan
 - **Graph Analysis**: NetworkX, Neo4j Cypher queries
 
 **Frontend**
-- **Framework**: Next.js 14, React 18, TypeScript 5
+- **Framework**: Next.js, React 18, TypeScript 5
 - **Styling**: TailwindCSS 3.4, Radix UI components
-- **Visualizations**: React Flow, D3.js, Three.js (@react-three/fiber)
+- **Visualizations**: React Flow, Cytoscape, D3.js, Three.js (@react-three/fiber)
 - **Charts**: Recharts, Apache ECharts
 - **State Management**: Zustand, TanStack Query (React Query)
 - **Animations**: Framer Motion
 
 **Infrastructure**
-- **Containerization**: Docker 24+, Docker Compose
+- **Containerization**: Docker 24+, Docker Compose (`postgres`, `neo4j`, `redis`, `hadoop-namenode`, `hadoop-datanode`, `spark-master`, scalable `spark-worker`, `backend`, `frontend`)
 - **Web Server**: Uvicorn (ASGI)
-- **Monitoring**: Prometheus metrics, Flower (Celery monitoring)
+- **Monitoring**: Prometheus metrics, Spark Master Web UI (`:8080`), Hadoop NameNode UI (`:9870`)
 
 ---
 
@@ -120,11 +126,10 @@ This system automates the entire process:
 ### Prerequisites
 
 - **Python** 3.11 or higher
+- **Java** OpenJDK 17 (required for local PySpark 3.5; installed automatically in Docker)
 - **Node.js** 18 or higher
-- **Docker** & Docker Compose (optional, but recommended)
-- **PostgreSQL** 15+ (if not using Docker)
-- **Neo4j** 5.15+ (if not using Docker)
-- **Redis** 7+ (if not using Docker)
+- **Docker** & Docker Compose (recommended — includes PostgreSQL, Neo4j, Redis, Hadoop HDFS, and Apache Spark)
+- **PostgreSQL** 15+ / **Neo4j** 5.15+ / **Redis** 7+ (if running without Docker)
 
 ### Installation
 
@@ -133,7 +138,7 @@ This system automates the entire process:
 ```bash
 # Clone the repository
 git clone <repository-url>
-cd SIH
+cd BlockWeave
 
 # Copy environment configuration
 cp backend/.env.example backend/.env
@@ -145,23 +150,27 @@ cp backend/.env.example backend/.env
 # - POLYGONSCAN_API_KEY
 # - BSCSCAN_API_KEY
 
-# Start all services
-docker-compose up -d
+# Start all services (including Hadoop NameNode/DataNode & Spark Master/Worker)
+docker compose up -d --build
+
+# Optionally scale Spark workers horizontally
+docker compose up -d --scale spark-worker=3
 
 # Run database migrations
-docker-compose exec backend alembic upgrade head
+docker compose exec backend alembic upgrade head
 
 # Access the application
-# Frontend: http://localhost:3000
-# Backend API: http://localhost:8000
-# API Docs: http://localhost:8000/docs
-# Neo4j Browser: http://localhost:7474
-# Celery Monitor: http://localhost:5555
+# Frontend Dashboard:          http://localhost:3000
+# Big Data & ML Dashboard:     http://localhost:3000/bigdata
+# Backend API & Swagger Docs:  http://localhost:8000/docs
+# Neo4j Browser:               http://localhost:7474
+# Hadoop NameNode (WebHDFS):   http://localhost:9870
+# Apache Spark Master Web UI:  http://localhost:8080
 ```
 
-#### Option 2: Manual Setup
+#### Option 2: Manual Setup & Local Big Data / ML Pipeline
 
-See **[SETUP.md](SETUP.md)** for detailed installation instructions for Ubuntu and Windows.
+See **[SETUP.md](SETUP.md)** and **[docs/BIGDATA_ML_ARCHITECTURE.md](docs/BIGDATA_ML_ARCHITECTURE.md)** for detailed instructions.
 
 **Quick steps:**
 
@@ -176,6 +185,9 @@ cp .env.example .env
 
 # Run migrations
 alembic upgrade head
+
+# (Optional) Run the end-to-end Spark ETL, MLlib training, evaluation & benchmark script
+PYTHONPATH=. python scripts/run_bigdata_ml_pipeline.py
 
 # Start backend
 uvicorn src.api.main:app --reload --host 0.0.0.0 --port 8000
@@ -203,58 +215,68 @@ For detailed setup instructions, see **[SETUP.md](SETUP.md)**.
 ## 📁 Project Structure
 
 ```
-SIH/
+BlockWeave/
 ├── backend/                    # Python FastAPI backend
-│   ├── alembic/               # Database migrations
+│   ├── alembic/               # Database migrations (incl. bigdata_jobs)
 │   │   └── versions/          # Migration scripts
 │   ├── src/
-│   │   ├── api/               # REST API endpoints
-│   │   │   ├── routes/        # Route handlers
+│   │   ├── api/               # REST API endpoints & JWT auth dependency
+│   │   │   ├── routes/        # analysis.py, cases.py, bigdata.py
+│   │   │   ├── auth.py        # Optional/enforced Bearer JWT validation
 │   │   │   └── main.py        # FastAPI application
-│   │   ├── blockchain/        # Blockchain API integrations
-│   │   │   ├── bitcoin.py
-│   │   │   ├── ethereum.py
-│   │   │   └── tron.py
-│   │   ├── attribution/       # VASP attribution engine
-│   │   ├── risk/              # Risk scoring algorithms
+│   │   ├── bigdata/           # Hadoop HDFS & Apache Spark processing layer
+│   │   │   ├── hdfs_client.py
+│   │   │   ├── spark_session.py
+│   │   │   ├── transaction_processor.py
+│   │   │   ├── feature_extractor.py
+│   │   │   ├── job_manager.py
+│   │   │   └── jobs/          # transaction_analytics.py, wallet_aggregation.py
+│   │   ├── ml/                # Spark MLlib models, registry & evaluation
+│   │   │   ├── preprocessing.py
+│   │   │   ├── anomaly_detection.py
+│   │   │   ├── wallet_classifier.py
+│   │   │   ├── wallet_clustering.py
+│   │   │   ├── model_evaluation.py
+│   │   │   ├── model_registry.py
+│   │   │   └── prediction_service.py
+│   │   ├── blockchain/        # Blockchain API integrations (BTC, ETH, TRX)
+│   │   ├── attribution/       # VASP attribution engine + Spark ML enrichment
+│   │   ├── graph/             # Neo4j graph persistence & VASP relationship lookup
+│   │   ├── risk/              # Risk scoring algorithms & scikit-learn risk models
 │   │   ├── models/            # SQLAlchemy models
 │   │   ├── database/          # Database configuration
-│   │   └── utils/             # Utilities & helpers
-│   ├── tests/                 # Backend tests
-│   ├── scripts/               # Utility scripts
-│   ├── logs/                  # Application logs
+│   │   └── utils/             # Config, logging & redaction helpers
+│   ├── tests/                 # Backend, Big Data, Spark ML & API tests
+│   ├── scripts/               # Seeding, harvesting, training & Spark pipeline CLIs
+│   ├── docs/bigdata_reports/  # Generated evaluation JSON & Matplotlib PNG charts
 │   ├── alembic.ini            # Alembic configuration
-│   ├── requirements.txt       # Python dependencies
-│   ├── .env.example           # Environment template
+│   ├── requirements.txt       # Python dependencies (incl. pyspark, pyarrow, matplotlib)
+│   ├── .env.example           # Environment template (incl. Hadoop/Spark settings)
 │   └── ALEMBIC_GUIDE.md       # Migration guide
 │
 ├── frontend/                  # Next.js + React frontend
 │   ├── src/
-│   │   ├── app/              # Next.js app directory
-│   │   │   ├── dashboard/    # Dashboard pages
-│   │   │   ├── analysis/     # Analysis pages
-│   │   │   └── cases/        # Case management
-│   │   ├── components/       # React components
-│   │   │   ├── ui/           # UI primitives
-│   │   │   ├── graph/        # Graph visualization
-│   │   │   └── dashboard/    # Dashboard components
-│   │   ├── lib/              # Utilities & API clients
-│   │   └── styles/           # Global styles
-│   ├── public/               # Static assets
+│   │   ├── app/              # Next.js app routes
+│   │   │   ├── bigdata/      # Big Data & ML Intelligence dashboard (/bigdata)
+│   │   │   ├── graph/        # Interactive transaction graph (/graph)
+│   │   │   ├── analysis/     # Analysis detail pages
+│   │   │   └── cases/        # Case management (/cases)
+│   │   ├── components/       # React components (layout, panels, graph, visualizations)
+│   │   ├── lib/              # Typed API client (src/lib/api.ts)
+│   │   └── styles/           # Global design tokens
 │   ├── package.json          # Node dependencies
 │   └── tsconfig.json         # TypeScript config
 │
-├── data/                      # Data files & datasets
-│   ├── vasp_clusters/        # VASP cluster databases
-│   ├── sanctions_lists/      # Sanctioned addresses
-│   └── test_wallets/         # Test data
+├── infra/                     # Big Data infrastructure configs
+│   ├── hadoop/               # core-site.xml, hdfs-site.xml
+│   └── spark/                # spark-defaults.conf
 │
-├── docs/                      # Additional documentation
-├── docker-compose.yml         # Docker services configuration
-├── .gitignore
+├── docs/                      # Architecture & algorithm documentation
+│   ├── BIGDATA_ML_ARCHITECTURE.md
+│   └── SCORING_ALGORITHMS.md
+├── docker-compose.yml         # Full stack incl. Hadoop HDFS & Apache Spark
 ├── README.md                  # This file
-├── SETUP.md                   # Detailed setup guide
-└── ALEMBIC_SETUP_COMPLETE.md # Alembic configuration summary
+└── SETUP.md                   # Detailed setup guide
 ```
 
 ---
@@ -365,6 +387,29 @@ Features:
 - Circular transaction detection
 ```
 
+### 4. Big Data & Spark MLlib Pipeline
+
+The distributed analytics and ML layer (`backend/src/bigdata/` and `backend/src/ml/`) processes blockchain transactions stored as partitioned Parquet in Hadoop HDFS (with explicit `local_fallback` when offline) and exposes live intelligence through `/api/v1/bigdata/*` and the `/bigdata` dashboard:
+
+- **Incremental Ingestion (`TransactionProcessor`)**: Validates multi-chain addresses (`ethereum`, `bitcoin`, `tron`, `bnb`, `polygon`) and transaction fields, deduplicates via distributed Spark `left_anti` joins, and persists Snappy-compressed Parquet with per-network block watermarks.
+- **Distributed Feature Extraction (`SparkFeatureExtractor`)**: Computes 19 wallet-level behavioural features via Spark SQL aggregations and Window functions (incoming/outgoing counts & volumes, volume ratio, unique counterparties, frequency, mean inter-tx interval, hourly Shannon entropy, night ratio, fees, and known suspicious counterparty interaction counts).
+- **Anomaly Detection (`SparkAnomalyDetector`)**: Implements distributed **Spark MLlib K-Means Centroid-Distance Anomaly Detection** (documented alternative since Spark MLlib 3.5 has no native Isolation Forest) calibrated to a 0–100 score, benchmarked alongside `scikit-learn`'s `IsolationForest`.
+- **Supervised Wallet Classification (`SparkWalletClassifier`)**: Trains and compares Spark MLlib **Random Forest**, **Gradient-Boosted Trees**, and **Logistic Regression** on BlockWeave's genuinely harvested 333-wallet Ethereum mainnet dataset (`risk_training_dataset_eth_v4.json`, 255 train / 78 stratified test holdout):
+  - `random_forest` (selected): Accuracy **0.8205**, Precision **0.8262**, Recall **0.8205**, F1 **0.8212**, ROC-AUC **0.8740**
+  - `gradient_boosted_trees`: Accuracy **0.8077**, F1 **0.8085**, ROC-AUC **0.8576**
+  - `logistic_regression`: Accuracy **0.7692**, F1 **0.7692**, ROC-AUC **0.8583**
+- **Behavioural Wallet Clustering (`SparkWalletClusterer`)**: Spark MLlib K-Means (`k=4`, Silhouette **0.4569**). Cluster similarity is explicitly documented as behavioural only and **never** establishes common ownership.
+- **VASP Attribution Separation**: `AttributionService.enrich_with_spark_ml()` keeps VASP attribution confidence and ML anomaly/classification metrics strictly separate — an anomaly score alone never establishes VASP ownership.
+
+**Key Big Data & ML API Endpoints** (`/api/v1/bigdata`):
+- `GET /status` — Hadoop HDFS connectivity, Spark runtime status, storage metrics, registered models
+- `POST /jobs/analyze`, `GET /jobs`, `GET /jobs/{job_id}` — Non-blocking asynchronous Spark job submission and polling
+- `POST /ingest`, `GET /analytics` — Incremental Parquet ingestion and distributed transaction analytics
+- `GET /wallets/{address}/features`, `GET /wallets/{address}/intelligence` — Behavioural features and combined ML + Neo4j/VASP context
+- `GET /anomalies`, `GET /classifications`, `GET /clusters`, `GET /evaluation`, `GET /charts/{chart_name}`
+
+For full measured benchmarks, dataset licensing notes, and troubleshooting, see **[docs/BIGDATA_ML_ARCHITECTURE.md](docs/BIGDATA_ML_ARCHITECTURE.md)**.
+
 ---
 
 ## 🧪 Testing
@@ -375,29 +420,24 @@ Features:
 cd backend
 source venv/bin/activate
 
-# Run all tests
-pytest tests/ -v
+# Run all backend tests
+PYTHONPATH=. pytest tests/ -v
+
+# Run Big Data, Spark ML, API & E2E integration tests
+PYTHONPATH=. pytest tests/test_bigdata_ingestion.py tests/test_bigdata_features.py tests/test_spark_ml.py tests/test_bigdata_api_and_e2e.py -v
 
 # Run with coverage
-pytest tests/ -v --cov=src --cov-report=html
-
-# Run specific test file
-pytest tests/test_attribution.py -v
+PYTHONPATH=. pytest tests/ -v --cov=src --cov-report=html
 ```
 
-### Frontend Tests
+### Frontend Verification
 
 ```bash
 cd frontend
 
-# Run unit tests
-npm run test
-
-# Run with coverage
-npm run test:coverage
-
-# Run in watch mode
-npm run test:watch
+# TypeScript type-check & production build
+npm run type-check
+npm run build
 ```
 
 ### Test Coverage Targets
@@ -459,10 +499,11 @@ npm run test:watch
 
 ## 📚 Documentation
 
+- **[docs/BIGDATA_ML_ARCHITECTURE.md](docs/BIGDATA_ML_ARCHITECTURE.md)** - Hadoop HDFS, Apache Spark, Spark MLlib models, benchmarks, dataset licensing & troubleshooting
+- **[docs/SCORING_ALGORITHMS.md](docs/SCORING_ALGORITHMS.md)** - Attribution confidence and risk scoring methodology
 - **[SETUP.md](SETUP.md)** - Complete setup guide for Ubuntu and Windows
 - **[backend/ALEMBIC_GUIDE.md](backend/ALEMBIC_GUIDE.md)** - Database migration guide
 - **[API Documentation](http://localhost:8000/docs)** - Interactive API docs (Swagger)
-- **[ALEMBIC_SETUP_COMPLETE.md](ALEMBIC_SETUP_COMPLETE.md)** - Migration setup summary
 
 ---
 

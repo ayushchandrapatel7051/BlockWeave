@@ -1167,15 +1167,28 @@ MEDIUM_THRESHOLD = 40
 
 ### Key Differences
 
-| Aspect | Confidence | Risk |
-|--------|-----------|------|
-| **Purpose** | VASP attribution accuracy | Threat level assessment |
-| **Direction** | Higher = more certain | Higher = more dangerous |
-| **Model** | Multiplicative factors | Additive layers (deterministic + bounded ML) |
-| **Primary Factor** | Hop distance | Sanctions/associations, then trained behavioral model |
-| **Capped** | Yes (100%) | Yes (100) |
+| Aspect | Confidence | Risk | Spark ML Intelligence |
+|--------|-----------|------|-----------------------|
+| **Purpose** | VASP attribution accuracy | Threat level assessment | Distributed anomaly detection, wallet classification & behavioural clustering |
+| **Direction** | Higher = more certain | Higher = more dangerous | Independent anomaly score (`0–100`), category (`Normal`/`Suspicious`/`High Risk`), cluster ID |
+| **Model** | Multiplicative factors | Additive layers (deterministic + bounded ML) | Spark MLlib pipelines (K-Means distance, Random Forest / GBT / LR, K-Means clustering) |
+| **Primary Factor** | Hop distance & VASP DB | Sanctions/associations, then trained behavioral model | 19 Spark-extracted wallet behavioural features |
+| **Ownership Claim** | Yes (graph-traced VASP match) | No | **Never** — kept strictly separate from VASP attribution confidence |
 
 ---
 
-**Last Updated:** 2026-11-25  
-**Version:** 2.0
+## Distributed Spark MLlib Intelligence & Separation Policy
+
+In addition to the single-wallet `RiskScorer`, BlockWeave runs a distributed **Hadoop HDFS + Apache Spark MLlib** layer (`backend/src/bigdata/` and `backend/src/ml/`) integrated via `AttributionService.enrich_with_spark_ml()`:
+
+- **Anomaly Detection (`spark_mllib_kmeans_distance`)**: Computes Euclidean distance to the nearest K-Means centroid in standardized log-scaled feature space across Spark partitions and calibrates it onto `0–100` (with `scikit-learn` `IsolationForest` evaluated alongside as a comparison).
+- **Supervised Classification (`SparkWalletClassifier`)**: Evaluates Spark MLlib Random Forest, Gradient-Boosted Trees, and Logistic Regression on genuine labelled data and predicts `Normal`, `Suspicious`, or `High Risk`.
+- **Behavioural Clustering (`SparkWalletClusterer`)**: Groups wallets with similar on-chain statistics via K-Means (`ClusteringEvaluator` Silhouette score). Similar behaviour **never proves common ownership**.
+- **Strict Separation from VASP Attribution**: `GET /api/v1/analysis/{id}` returns `ml_intelligence` separately from `attribution`. An anomaly score or cluster assignment never alters `attribution.confidence_score` and never establishes VASP ownership on its own.
+
+See **[docs/BIGDATA_ML_ARCHITECTURE.md](BIGDATA_ML_ARCHITECTURE.md)** for full architecture, dataset provenance, measured metrics, and benchmarks.
+
+---
+
+**Last Updated:** 2026-11-29  
+**Version:** 2.1

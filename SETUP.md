@@ -23,12 +23,14 @@ Complete setup instructions for Windows and Ubuntu/Linux systems.
 
 | Software | Version | Purpose |
 |----------|---------|---------|
-| **Python** | 3.11 (Recommended) | Backend API |
+| **Python** | 3.11 (Recommended) | Backend API & PySpark |
+| **Java (OpenJDK)** | 17 (Required for local PySpark 3.5) | Apache Spark JVM runtime |
 | **Node.js** | 18+ | Frontend |
 | **PostgreSQL** | 15+ | Relational Database |
 | **Neo4j** | 5.15+ | Graph Database |
 | **Redis** | 7+ | Cache & Task Queue |
-| **Docker** (Optional) | 24+ | Container Orchestration |
+| **Hadoop HDFS & Apache Spark** | 3.3.6 / 3.5.3 (included in Docker Compose) | Distributed Parquet storage & MLlib |
+| **Docker** (Recommended) | 24+ | Full Stack Container Orchestration |
 | **Git** | Latest | Version Control |
 
 ---
@@ -808,8 +810,18 @@ redis-cli ping
 # Backend API
 curl http://localhost:8000/health
 
-# Frontend
+# Big Data & ML Status (HDFS, Spark, Registered Models)
+curl http://localhost:8000/api/v1/bigdata/status
+
+# Hadoop NameNode WebHDFS (when running via Docker)
+curl http://localhost:9870/webhdfs/v1/?op=LISTSTATUS
+
+# Apache Spark Master UI (when running via Docker)
+curl -I http://localhost:8080
+
+# Frontend & Big Data Dashboard
 curl http://localhost:3000
+curl http://localhost:3000/bigdata
 ```
 
 ### Test API Endpoints
@@ -914,13 +926,19 @@ npm install
 
 ```bash
 # Reset Docker
-docker-compose down -v
+docker compose down -v
 docker system prune -a
-docker-compose up -d --build
+docker compose up -d --build
 
 # Check logs
-docker-compose logs <service-name>
+docker compose logs <service-name>
 ```
+
+#### PySpark & Hadoop HDFS Issues
+
+- **Java version error (`UnsupportedOperationException: getSubject is not supported`):** PySpark 3.5.3 requires Java 8, 11, or 17 (not JDK 22+). Install `openjdk-17-jre-headless` on Ubuntu (`sudo apt install openjdk-17-jre-headless -y`) or set `JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64`. `backend/src/bigdata/spark_session.py` automatically detects an installed JDK 17 when present.
+- **HDFS reports `local_fallback`:** Expected when running locally without `hadoop-namenode` started. Start `docker compose up -d hadoop-namenode hadoop-datanode spark-master spark-worker` for distributed HDFS & standalone Spark execution.
+- See **[docs/BIGDATA_ML_ARCHITECTURE.md](docs/BIGDATA_ML_ARCHITECTURE.md)** for full Hadoop/Spark configuration, scaling, and dataset details.
 
 ### Getting Help
 
@@ -950,6 +968,9 @@ After successful setup:
 
 - **FastAPI Documentation**: https://fastapi.tiangolo.com/
 - **Next.js Documentation**: https://nextjs.org/docs
+- **Apache Spark Documentation**: https://spark.apache.org/docs/3.5.3/
+- **Apache Hadoop HDFS Documentation**: https://hadoop.apache.org/docs/r3.3.6/
+- **Big Data & ML Architecture Guide**: [docs/BIGDATA_ML_ARCHITECTURE.md](docs/BIGDATA_ML_ARCHITECTURE.md)
 - **Neo4j Documentation**: https://neo4j.com/docs/
 - **PostgreSQL Documentation**: https://www.postgresql.org/docs/
 - **Redis Documentation**: https://redis.io/documentation
