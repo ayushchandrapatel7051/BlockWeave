@@ -141,7 +141,11 @@ class AttributionService:
                     "chain": chain,
                     "wallet_info": self._format_wallet_info(wallet_info),
                     "graph": graph,
-                    "analysis_time": (datetime.utcnow() - start_time).total_seconds()
+                    "analysis_time": (datetime.utcnow() - start_time).total_seconds(),
+                    "_trace_context": {
+                        "root_transactions": tracer.root_transactions,
+                        "hop_map": tracer.get_hop_map(),
+                    },
                 }
 
             # Trace forward to find paths to VASPs
@@ -209,7 +213,11 @@ class AttributionService:
                     "chain": chain,
                     "wallet_info": self._format_wallet_info(wallet_info),
                     "graph": graph,
-                    "analysis_time": (datetime.utcnow() - start_time).total_seconds()
+                    "analysis_time": (datetime.utcnow() - start_time).total_seconds(),
+                    "_trace_context": {
+                        "root_transactions": tracer.root_transactions,
+                        "hop_map": tracer.get_hop_map(),
+                    },
                 }
 
             # Step 4: Find best path and calculate confidence
@@ -239,6 +247,7 @@ class AttributionService:
                     tracer, wallet_address, chain,
                     attribution_path=best_attribution.path.path if best_attribution.path else None,
                     attribution_direction=best_attribution.path.direction if best_attribution.path else None,
+                    total_value_traced=round(best_attribution.path.total_value, 8) if best_attribution.path else 0.0,
                 )
 
                 result = self._build_result(
@@ -257,6 +266,10 @@ class AttributionService:
                         for attr in all_attributions[1:5]  # Top 4 alternatives
                     ]
                 )
+                result["_trace_context"] = {
+                    "root_transactions": tracer.root_transactions,
+                    "hop_map": tracer.get_hop_map(),
+                }
 
                 logger.info(
                     f"Attribution complete: {best_attribution.vasp_match.vasp_name} "
@@ -274,7 +287,11 @@ class AttributionService:
                     "chain": chain,
                     "wallet_info": self._format_wallet_info(wallet_info),
                     "graph": graph,
-                    "analysis_time": (datetime.utcnow() - start_time).total_seconds()
+                    "analysis_time": (datetime.utcnow() - start_time).total_seconds(),
+                    "_trace_context": {
+                        "root_transactions": tracer.root_transactions,
+                        "hop_map": tracer.get_hop_map(),
+                    },
                 }
 
         except Exception as e:
@@ -292,7 +309,8 @@ class AttributionService:
         wallet_address: str,
         chain: str,
         attribution_path: Optional[List[str]] = None,
-        attribution_direction: Optional[str] = None
+        attribution_direction: Optional[str] = None,
+        total_value_traced: float = 0.0,
     ) -> Dict[str, Any]:
         """
         Build the complete transaction graph from what the tracer explored.
@@ -315,28 +333,71 @@ class AttributionService:
             (path_lower[i], path_lower[i + 1]) for i in range(len(path_lower) - 1)
         }
 
-        # Classify nodes against the VASP database (single batched query)
+        # Classify nodes against the VASP database and sanctions/mixer registries
         addresses = [n["address"] for n in raw_nodes]
         vasp_matches: Dict[str, VASPMatch] = {}
+        sanction_matches: Dict[str, Any] = {}
         if addresses:
             try:
                 vasp_matches = self.vasp_matcher.find_vasp_matches_batch(addresses, chain) or {}
             except Exception as e:
                 logger.warning(f"Batch VASP matching failed: {e}")
+            try:
+                from src.risk.intelligence import SanctionIntelligence
+                sanction_matches = SanctionIntelligence(self.db).check_addresses(addresses, chain) or {}
+            except Exception as e:
+                logger.warning(f"Batch sanctions matching failed: {e}")
+
+        from src.risk.eth_intelligence import lookup_mixer, lookup_high_risk_service
 
         nodes: List[Dict[str, Any]] = []
         for node in raw_nodes:
             address = node["address"]
             key = address.lower()
+            is_root = node.get("type") == "root" or key == wallet_address.lower()
             match = vasp_matches.get(key) or vasp_matches.get(address)
-            node_type = "vasp" if match else node.get("type", "wallet")
+            sanction = sanction_matches.get(key)
+            mixer_label = lookup_mixer(key) if chain == "ethereum" else None
+            service_hit = lookup_high_risk_service(key) if chain == "ethereum" else None
+
+            if is_root:
+                node_type = "root"
+            elif mixer_label:
+                node_type = "mixer"
+            elif sanction and sanction.matched:
+                node_type = "sanctioned"
+            elif match:
+                node_type = "vasp"
+            else:
+                node_type = node.get("type", "wallet")
+
+            entity_name = None
+            node_risk: Optional[int] = None
+            if sanction and sanction.matched:
+                entity_name = sanction.entity_name
+                node_risk = 95
+            elif mixer_label:
+                entity_name = mixer_label
+                node_risk = 85
+            elif service_hit:
+                entity_name = service_hit[0]
+                node_risk = 60
+            elif match:
+                entity_name = match.vasp_name
+                node_risk = 5  # Verified VASP exchange (low intrinsic risk)
+
             nodes.append({
                 "id": key,
                 "address": address,
                 "type": node_type,
-                "depth": node.get("depth", 1),
+                "depth": 0 if is_root else node.get("depth", 1),
                 "vasp_name": match.vasp_name if match else None,
                 "vasp_type": match.vasp_type if match else None,
+                "entity_name": entity_name,
+                "sanction_type": sanction.sanction_type if (sanction and sanction.matched) else None,
+                "is_sanctioned": bool(sanction and sanction.matched),
+                "is_mixer": bool(mixer_label),
+                "risk_score": node_risk,
                 "on_attribution_path": key in path_set,
             })
 
@@ -375,6 +436,7 @@ class AttributionService:
             "edges": edges,
             "attribution_path": path_lower,
             "attribution_direction": attribution_direction,
+            "total_value_traced": total_value_traced,
             "node_count": len(nodes),
             "edge_count": len(edges),
         }

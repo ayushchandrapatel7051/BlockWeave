@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, Bell, CircleCheck, CircleHelp, Download, Network, Search, Share2, TriangleAlert, RotateCw, Activity } from 'lucide-react';
+import { ArrowLeft, CircleCheck, Download, Network, TriangleAlert, RotateCw, Activity } from 'lucide-react';
 import type { GraphNode, GraphEdge, GraphLayout, GraphNodeData } from '@/components/graph/GraphCanvas';
 import RightPanel from '@/components/panels/RightPanel';
 import apiClient, { type CaseRecord } from '@/lib/api';
@@ -18,10 +18,16 @@ const GraphCanvas = dynamic(() => import('@/components/graph/GraphCanvas'), {
 interface BackendGraphNode {
   id: string;
   address: string;
-  type: 'root' | 'wallet' | 'contract' | 'vasp' | string;
+  type: 'root' | 'wallet' | 'contract' | 'vasp' | 'mixer' | 'sanctioned' | string;
   depth: number;
   vasp_name?: string | null;
   vasp_type?: string | null;
+  entity_name?: string | null;
+  sanction_type?: string | null;
+  is_sanctioned?: boolean;
+  is_mixer?: boolean;
+  risk_score?: number | null;
+  balance?: number | null;
   on_attribution_path?: boolean;
 }
 interface BackendGraphEdge {
@@ -62,6 +68,35 @@ interface AnalysisResult {
   risk_assessment?: {
     risk_score: number; risk_level: string;
     risk_factors?: Array<{ type?: string; score?: number; severity?: string; description?: string }>;
+    ml_anomaly_score?: number | null;
+    supervised_risk_probability?: number | null;
+    supervised_model_available?: boolean;
+    supervised_probability_reliable?: boolean;
+    known_risk_match?: boolean;
+    known_risk_evidence?: {
+      matched?: boolean;
+      entity_name?: string | null;
+      sanction_type?: string | null;
+      description?: string | null;
+      source?: string | null;
+      listed_date?: string | null;
+    } | null;
+    evidence_quality?: string | null;
+    data_completeness?: number | null;
+    behavioral_findings?: string[];
+    behavioral_attributions?: Array<{
+      feature: string; value?: number; contribution: number;
+      direction?: 'increases_risk' | 'decreases_risk';
+    }>;
+    graph_features?: {
+      in_degree?: number | null;
+      out_degree?: number | null;
+      risky_neighbor_count?: number | null;
+      vasp_neighbor_count?: number | null;
+      min_hop_to_risky_address?: number | null;
+      two_hop_unique_addresses?: number | null;
+    } | null;
+    score_breakdown?: Record<string, unknown>;
   } | null;
 }
 
@@ -127,7 +162,9 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
       return t >= cutoff.sinceMs;
     };
     const filteredEdges = (backendGraph?.edges ?? []).filter(edge =>
-      backendIds.has(edge.source) && backendIds.has(edge.target) && withinTimeframe(edge)
+      backendIds.has(edge.source)
+      && backendIds.has(edge.target)
+      && (edge.on_attribution_path === true || withinTimeframe(edge))
     );
     const referenced = new Set<string>();
     for (const edge of filteredEdges) { referenced.add(edge.source); referenced.add(edge.target); }
@@ -160,11 +197,27 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
       const layer = byDepth.get(depth)!;
       layer.forEach((node, i) => {
         const isRoot = node.type === 'root';
+        const isMixer = node.type === 'mixer' || node.is_mixer === true;
+        const isSanctioned = node.type === 'sanctioned' || node.is_sanctioned === true;
         const isVasp = node.type === 'vasp' && Boolean(node.vasp_name);
-        const type: GraphNodeData['type'] = isRoot ? 'suspect' : isVasp ? 'vasp' : 'intermediary';
+        const type: GraphNodeData['type'] = isRoot
+          ? 'suspect'
+          : isMixer
+            ? 'mixer'
+            : isSanctioned
+              ? 'sanctioned'
+              : isVasp
+                ? 'vasp'
+                : 'intermediary';
         const onPath = node.on_attribution_path === true
           || pathAddresses.has((node.address ?? '').toLowerCase());
         const { row, subColumn, subColumnCount } = positionInLayer(i, layer.length);
+        const nodeRisk = isRoot
+          ? risk
+          : (typeof node.risk_score === 'number' ? node.risk_score : undefined);
+        const entityName = node.entity_name
+          || (isRoot ? result.risk_assessment?.known_risk_evidence?.entity_name ?? undefined : undefined)
+          || (isVasp ? node.vasp_name ?? undefined : undefined);
         nodes.push({
           id: node.id,
           position: {
@@ -174,10 +227,16 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
           data: {
             address: node.address,
             type,
-            label: isVasp ? node.vasp_name! : trunc(node.address),
-            risk: isRoot ? risk : Math.max(0, risk - depth * 10),
+            label: entityName || trunc(node.address),
+            entityName,
+            sanctionType: node.sanction_type
+              || (isRoot ? result.risk_assessment?.known_risk_evidence?.sanction_type ?? undefined : undefined),
+            isSanctioned: isSanctioned || (isRoot && Boolean(result.risk_assessment?.known_risk_match)),
+            risk: nodeRisk,
             confidence: isVasp ? confidence : undefined,
-            balance: isRoot ? result.wallet_info?.balance : undefined,
+            balance: isRoot
+              ? result.wallet_info?.balance
+              : (typeof node.balance === 'number' ? node.balance : undefined),
             onPath,
           },
         });
@@ -262,22 +321,6 @@ function TracingView({ wallet, chain }: { wallet: string; chain: string }) {
         </div>
       </div>
     </div>
-  );
-}
-
-function Header({ id }: { id: string }) {
-  return (
-    <header className="ax-topbar">
-      <Link href="/" className="icon-button" aria-label="Back"><ArrowLeft size={16}/></Link>
-      <div className="brand"><Network className="brand-mark"/><span className="brand-name">AXIOM</span><span className="brand-sub mono">SAHYOG · IND-CERT</span></div>
-      <span className="mono" style={{ color: 'var(--ink-2)', fontSize: 11 }}>ANALYSIS / {trunc(id)}</span>
-      <div className="top-actions" style={{ marginLeft: 'auto' }}>
-        <button className="icon-button" aria-label="Search"><Search size={15}/></button>
-        <button className="icon-button" aria-label="Alerts"><Bell size={15}/><i className="alert-dot"/></button>
-        <button className="icon-button" aria-label="Help"><CircleHelp size={15}/></button>
-        <span className="avatar">KI</span>
-      </div>
-    </header>
   );
 }
 
@@ -369,18 +412,15 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
   const displayWallet = result?.wallet_address ?? id;
 
   return (
-    <div className="ax-app">
-      <Header id={id}/>
-      <aside className="rail">
-        <button className="rail-button active" aria-label="Network"><Network size={16}/></button>
-        <div className="rail-spacer"/>
-        <button className="rail-button" aria-label="Export"><Download size={16}/></button>
-      </aside>
+    <>
       <main className="workspace">
         <section className="column center-column" style={{ gridColumn: '1 / 3', minWidth: 0, overflow: 'hidden' }}>
           <div className="panel" style={{ height: '100%', minHeight: 0, overflow: 'hidden' }}>
             <div className="panel-header" style={{ flexWrap: 'wrap', gap: 6 }}>
               <span className="panel-title">
+                <Link href="/" className="mini-button" aria-label="Back to overview" title="Back to overview" style={{ padding: '0 6px', height: 22, display: 'inline-flex', alignItems: 'center', marginRight: 4 }}>
+                  <ArrowLeft size={12}/>
+                </Link>
                 <i className="tick">◆</i> Wallet network
                 <span className="mono" style={{ color: 'var(--ink-3)', textTransform: 'none', letterSpacing: 0 }}>
                   {result ? trunc(displayWallet) : '—'}
@@ -465,15 +505,6 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
           />
         </section>
       </main>
-      <footer className="status-bar mono">
-        <span className={phase === 'failed' ? '' : 'status-live'} style={phase === 'failed' ? { color: 'var(--crit)' } : undefined}>{phase === 'failed' ? '● ERROR' : '● LIVE'}</span>
-        <span>{result?.chain?.toUpperCase() ?? 'ETH'}</span>
-        <span>TXS {result?.wallet_info?.tx_count ?? '—'}</span>
-        <div className="status-right">
-          <span>{phase === 'ready' && result?.attribution ? `TRACED ${result.attribution.total_value_traced ?? 0} ETH` : phase.toUpperCase()}</span>
-          <span><Share2 size={10}/> READY</span>
-        </div>
-      </footer>
 
       <CreateCaseModal
         open={createCaseOpen}
@@ -525,6 +556,6 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
           </span>
         </div>
       )}
-    </div>
+    </>
   );
 }

@@ -266,10 +266,37 @@ Level: "MEDIUM" (60-74% range)
 
 ### Risk Calculation Formula
 
+The risk engine is a **two-layer additive model** with an explicit,
+inspectable breakdown. The deterministic layer (sanctions + rules) is
+authoritative; the behavioral ML layer is a bounded supporting signal that
+can never override it.
+
 ```python
-risk_score = sum(all_risk_factors)
-risk_score = min(100, risk_score)  # Cap at 100
+# Layer 1 — deterministic intelligence (authoritative)
+deterministic_score = min(100, sum(rule_factors + sanctions_factor))
+
+# Layer 2 — behavioral signal (bounded, adaptive)
+#   signal ∈ [0, 1]   strength of the confident behavioral finding
+#   adaptive ∈ [0, 1] allowance, shrinks as deterministic risk grows
+#   (0 when the wallet is a confirmed sanctions match)
+ml_contribution = round(ML_MAX_CONTRIBUTION * adaptive * signal)   # ≤ 25
+
+# Fusion — fully additive and explainable
+fused_score = deterministic_score + ml_contribution
+floored_score = max(fused_score, 80) if known_risk_match else fused_score
+sanctions_floor_adjustment = floored_score - fused_score
+risk_score = clip(floored_score, 0, 100)
 ```
+
+Every term above is reported back in `score_breakdown`, so any score can be
+reconstructed by hand from the response.
+
+| Property | Guarantee |
+|----------|-----------|
+| Sanctions match | Score floors at 80 (`critical`); ML contribution forced to 0 |
+| Behavioral signal alone | Can never exceed 25 points, so never reaches the `high` band |
+| Missing/insufficient data | Contributes 0 and is reported as `limited` evidence |
+| Model unavailable | Engine degrades to the deterministic layer only |
 
 ### Risk Factors
 
@@ -426,6 +453,432 @@ Connected to sanctioned or flagged addresses:
 flagged_count = number_of_sanctioned_connected_addresses
 score = min(30, 10 + (flagged_count × 5))
 ```
+
+## Behavioral Machine-Learning Risk Model
+
+**Purpose:** Produce a *trained*, evaluated estimate of how closely a
+wallet's behaviour resembles that of confirmed-risk entities, and expose
+the reasoning behind that estimate to an analyst.
+
+**Files:**
+
+| Module | Role |
+|--------|------|
+| `backend/src/risk/features.py` | Deterministic feature engineering (`WalletFeatures`, `GraphFeatures`) |
+| `backend/src/risk/graph_features.py` | Structural graph features computed from the wallet's own history |
+| `backend/src/risk/ml_scoring.py` | Unsupervised anomaly model (Isolation Forest) |
+| `backend/src/risk/supervised.py` | Supervised weak-label risk model (calibrated gradient boosting) |
+| `backend/src/risk/evaluation.py` | PR-AUC, precision@k, lift, calibration, Brier |
+| `backend/src/risk/diagnostics.py` | Label-confound audit (class-conditional separation) |
+| `backend/src/risk/dataset.py` | Harvesting and weak labelling of training data (matched controls) |
+| `backend/src/risk/address_validation.py` | Per-chain address validation (Base58Check, Bech32/Bech32m, EVM) |
+| `backend/src/utils/redaction.py` | Masks API credentials before they reach the log file |
+| `backend/scripts/train_risk_model.py` | Training + evaluation entry point |
+| `backend/scripts/verify_risk_model.py` | Checks that the trained models load and score |
+
+### Two models, one feature space
+
+| Model | Type | Question it answers |
+|-------|------|---------------------|
+| **Supervised risk model** | `HistGradientBoostingClassifier` + sigmoid calibration | "How close is this wallet's behaviour to a confirmed-risk entity?" |
+| **Anomaly model** | `IsolationForest` | "Is this wallet unusual relative to the population?" |
+
+Both consume the same feature record, so their outputs are directly
+comparable, and the risk engine takes the stronger of the two as the
+behavioral signal.
+
+### Feature space
+
+**Behavioural features (16)** — transaction statistics (`transaction_count`,
+`total_volume`, `avg_tx_value`, `median_tx_value`, `std_tx_value`,
+`max_tx_value`), temporal/activity (`active_days`, `wallet_age_days`,
+`avg_time_between_tx`, `tx_velocity_per_hour`, `burst_frequency`) and
+flow/pattern (`in_out_ratio`, `largest_inflow_ratio`,
+`repeated_amount_ratio`, `rapid_pass_through_ratio`,
+`unique_counterparties`).
+
+**Structural graph features (7)** — the *shape* of the wallet's
+neighbourhood: `in_degree`, `out_degree`, `counterparty_concentration`
+(Herfindahl index), `largest_counterparty_volume_ratio`, `reciprocity_ratio`,
+`fan_in_fan_out_ratio` (capped at 10), `two_hop_unique_addresses`.
+
+**Availability flag (1)** — `graph_available`, so the model can learn to
+discount structural evidence that was never measured.
+
+### Leakage control
+
+Labels are derived from the sanctions registry, so any feature that encodes
+*proximity to a sanctioned address* is a proxy for the label. Those
+features are therefore **excluded from the model's feature vector**:
+
+- `risky_neighbor_count`
+- `min_hop_to_risky_address`
+- `risky_volume_ratio`
+- `vasp_neighbor_count`
+
+They are still computed and reported (they are valuable to an analyst) and
+they still feed the deterministic rule layer, but the supervised model never
+sees them. Missing structural features are represented as `NaN` and handled
+natively by the histogram booster — never as `0`, which would make
+"not measured" indistinguishable from "measured and zero".
+
+A second leak is subtler and worth spelling out. `wallet_age_days` is also
+excluded from the **supervised** vector. The positives are entities that
+have been listed for years; the negatives were sampled from the most recent
+blocks and are therefore near-zero age by construction. Age separates the
+two classes because of *how the harvest works*, not because of how the
+wallets behave — a model that reads it learns "old = risky". The feature
+is still computed and still reported; the unsupervised model keeps it, since
+without labels there is nothing for it to leak.
+
+Both leaks are now *measured* rather than asserted: the training pipeline
+runs a label-confound audit over every feature and reports the
+class-conditional separation, so the exclusion list can be checked against
+the data instead of trusted (see **Label confound audit** below).
+
+### Weak labels
+
+There are no analyst-labelled cases in this system, so labels are derived
+from the registries:
+
+| Label | Source | Filter |
+|-------|--------|--------|
+| `1` (positive) | `sanctioned_addresses` | Address must pass per-chain format validation |
+| `0` (negative) | Ordinary addresses sampled from recent chain activity | Must not be sanctioned **and** must have no direct sanctioned counterparty |
+
+The negative class is expanded one hop from ambient addresses so it
+represents typical active wallets rather than one block's worth of bots.
+
+**Address casing.** The registry stores every address lower-cased, because
+that is the lookup convention used across the application. Base58 is
+case-sensitive, so for Bitcoin and Tron the lower-cased form is rejected by
+the chain explorers and its checksum cannot be verified — the registry
+additionally stores `address_canonical`, the address exactly as the source
+list published it. The harvester validates and queries the canonical form
+(Base58Check / Bech32 / Bech32m checksum) and falls back to a structural
+check only when no canonical form is known. With the canonical casing
+restored, every Bitcoin and Tron entry in the registry validates against
+its own checksum.
+
+**Segwit checksum strictness.** Bech32 segwit addresses are validated per
+BIP-173 and BIP-350: the checksum constant is selected by the witness
+version (witness v0 uses the Bech32 constant, witness v1+ uses the
+Bech32m constant) and the witness program length must be valid (v0: 2, 20
+or 32 bytes; v1+: 2 to 40 bytes). A v0 address with a Bech32m checksum, a
+v1+ address with a Bech32 checksum, and an address with an invalid
+program length are all rejected. Bech32 addresses are case-insensitive but
+must not be mixed-case; an all-upper-case address is accepted and
+normalised to lower case.
+
+**Matched controls.** A negative class that is drawn from a different
+population than the positive class makes the label measure the *sampling*
+rather than the risk. Sampling ambient addresses from the newest blocks
+produces exactly that: those wallets are brand new and hyperactive, their
+whole observed history fits inside an hour, while the sanctioned positives
+are older, slower entities whose history spans months. A classifier
+trained on that pair learns "dormant versus busy" and every metric it
+reports is inflated by the artifact.
+
+The harvester therefore treats the negatives as a **matched control
+group**:
+
+- Candidates are drawn from the counterparties of ambient addresses
+  *before* the addresses in the newest blocks. An address that appears in
+  the latest block is usually minutes old; its counterparties are
+  established wallets.
+- Each candidate's observed profile — transaction count and the span of
+  its fetched history — must fall inside the range the positives of the
+  same chain occupy (the 10th to the 90th percentile). Candidates outside
+  it are rejected and counted as `negatives_profile_mismatch`.
+- Each candidate must also have been **observed in the same period** as
+  the positives (`TimeBand` in `src/risk/dataset.py`). A control wallet
+  from another period is not a control for them: it is either from the
+  future, which makes a causally valid temporal fold impossible, or from
+  a period the positives never occupied, which reintroduces the very age
+  imbalance the profile band exists to remove. Rejected candidates are
+  counted as `negatives_time_mismatch`.
+
+**Era-matched candidates.** The ambient pool is made of the newest
+blocks, so every candidate in it is young. To populate the control group
+with wallets of the positives' vintage, the harvester also mines the
+positives' own transaction graph, **two hops out**
+(`TrainingDataHarvester.historical_candidates`):
+
+1. The direct counterparties of each positive are collected. They are
+   contaminated by construction — they transacted with a sanctioned
+   address — so they can never be negatives.
+2. Their own counterparties are collected instead. Those wallets never
+   touched a sanctioned address directly, but they were active in the
+   same period as the positive, which is exactly the vintage of control
+   the label needs.
+
+On the reference dataset this changes the picture completely: the
+Kolmogorov–Smirnov separation between the classes drops from 0.77 to 0.47
+on `wallet_age_days`, from 0.73 to 0.52 on `avg_time_between_tx`, and no
+feature remains above the confound threshold.
+
+**A weak label is a proxy, not ground truth.** The model therefore reports
+*behavioural similarity to confirmed-risk entities* — never a determination
+of guilt — and the deterministic sanctions layer stays authoritative.
+
+### Label confound audit
+
+The label is a construct, so the training pipeline measures how well the
+two classes separate on every feature and prints the result in the report
+(`src/risk/diagnostics.py`). The statistic is the two-sample
+Kolmogorov–Smirnov distance between the class-conditional distributions:
+0 means the classes look identical, 1 means they do not overlap at all.
+A feature at or above **0.6** is treated as a confound and is excluded
+from the model vector — the exclusion is then justified by measurement
+rather than by intuition.
+
+The audit is also a standing warning: if a future harvest changes the
+negative sampling, the separation statistics move, and the report says so
+before anyone quotes the accuracy numbers.
+
+KS measures the *worst* separation between the classes, so it is paired
+with a **common support** measure: the fraction of each class that falls
+inside the other class's central (interquartile) range, normalised by the
+width of that range so 1.0 means "the two populations share their central
+mass" and 0.0 means "they do not overlap at all". A feature whose common
+support is low is a case-control imbalance even when its KS distance is
+unremarkable — the two groups were drawn from different parts of the
+feature space, so the model can separate them without learning anything
+about laundering. Both statistics are reported per feature
+(`src/risk/diagnostics.py`: `class_profile_report`, `class_overlap_report`,
+`common_support`).
+
+### Evaluation
+
+The training pipeline (`scripts/train_risk_model.py`) reports:
+
+- **Causal temporal evaluation** — the headline number. The whole sample
+  set is ordered by first observed activity; a fold's training set is
+  **every sample strictly older than the first sample of its test
+  window**, so the model is never trained on a wallet that is newer than
+  the ones it scores.
+
+  The timeline is cut into **disjoint contiguous blocks**, and a block is
+  only scored when its training set holds at least three samples of each
+  class *and* the block itself holds at least five of each. That last
+  condition is not pedantry: a window with three positives and a single
+  negative can produce a PR-AUC of 1.0 by accident, because the one
+  negative only has to be ranked last. Blocks that are too thin are
+  **skipped and reported as skipped**, with the class counts that caused
+  the skip, never scored.
+
+  When the data cannot support a causally valid fold — because the
+  positives and the negatives were observed over different periods of the
+  chain — the evaluator says so explicitly instead of producing a number
+  that only looks honest. A split that orders each class separately and
+  then claims to be temporal is worse than no split at all: it trains on
+  2026 wallets to predict 2018 ones. The report also states the
+  **coverage** — the fraction of the dataset that received an
+  out-of-fold score at all.
+- **Cohort walk-forward** — the plain chronological split, reported as a
+  diagnostic. With weakly labelled data its class balance drifts with the
+  harvest, so a late fold can contain no positives and its PR-AUC is zero
+  by construction.
+- **Stratified random split** — reported alongside as the optimistic
+  baseline, so the size of the optimism is visible rather than hidden.
+- **PR-AUC / average precision** — the primary metric, because accuracy is
+  meaningless on a heavily imbalanced population. It is quoted with a
+  **95 % bootstrap confidence interval** (the (label, score) pairs are
+  resampled together), because a PR-AUC computed on a few dozen weakly
+  labelled samples is a point estimate with a wide error bar.
+- **Precision@k, recall@k, lift@k** — "if an investigator reviews the top
+  k wallets, how many are true positives?"
+- **Brier score and expected calibration error** — whether the probability
+  attached to a score can be trusted for triage.
+- **Permutation importance** — global feature attribution with a standard
+  error, so noise-level features can be discarded. It is measured on a
+  held-out split by a model that never saw it; measuring it on the
+  training matrix would rank the features the model memorised.
+- **Review capacity** — the operating threshold an analyst can actually
+  work with. The report converts the out-of-fold scores into the score
+  cut-off that corresponds to reviewing the top 10 / 25 / 50 wallets, with
+  the expected precision and recall at each depth. The threshold is
+  derived from the **out-of-fold** scores, never from in-sample ones, and
+  when it cannot be derived the report says exactly that rather than
+  falling back to a default of 0.5.
+- **Signal ablation** — whether the supervised model and the unsupervised
+  anomaly detector each earn their place in the fusion
+  (`src/risk/ablation.py`). Both are trained on one part of the data and
+  asked to rank the other; the report states their PR-AUC side by side,
+  the rank correlation between them (a high correlation means the second
+  signal adds nothing) and whether a simple blend beats the better source.
+- **Model family comparison** — whether the served model family is the
+  right one (`src/risk/model_selection.py`). A logistic regression, a
+  random forest, an extra-trees model and the incumbent histogram gradient
+  booster are all trained on the same samples and scored with the same
+  causal temporal protocol, so the choice of family is a measurement
+  rather than a preference. The report states each family's causal PR-AUC
+  with its bootstrap interval, how much of the dataset it could be scored
+  on, and the random-split figure as an optimistic reference. Ties are
+  broken in favour of the simpler model.
+
+The generated report is written to `backend/docs/risk_model_report.md`
+(plus a machine-readable `.json` sibling) and the harvested dataset is
+cached under `backend/data/` so the models can be retrained without
+spending API quota again.
+
+### Explainability
+
+Without a SHAP dependency, attribution is computed two ways:
+
+- **Global** — permutation importance on a held-out split.
+- **Local** — leave-one-feature-out attribution: for each feature the
+  probability is recomputed with that feature replaced by its training
+  median, and the resulting drop is that feature's contribution to *this*
+  score. This is exact for the model under test — no surrogate — and it
+  answers "why is this wallet flagged?" directly.
+
+The top contributions are returned as `behavioral_attributions` and are
+embedded in the `behavioral_anomaly` risk factor.
+
+### Model card
+
+Every served score carries the provenance of the model that produced it
+(`src/risk/model_card.py`), because the first three questions about a
+number are always the same: how old is it, what was it trained on, and
+what does it *not* know?
+
+```json
+{
+  "model": "supervised_behavioural_risk",
+  "available": true,
+  "trained_at": "2026-01-01T00:00:00+00:00",
+  "n_training_samples": 309,
+  "class_counts": {"positive": 109, "negative": 200},
+  "calibrated": true,
+  "label_definition": "Behavioural similarity to confirmed-risk entities...",
+  "drift_monitorable": true,
+  "limitations": ["The label is weak: it is a sanctions-registry proxy...", ...]
+}
+```
+
+The limitations are derived from the training metadata rather than written
+down once, so a card from an uncalibrated bundle says so and a card with no
+bundle says that the score came from the deterministic rules alone.
+
+A wallet's history is also part of its provenance. The probability is
+computed even when the wallet is too thin to support a confident call, so
+the payload separates the number from its reliability:
+`supervised_probability_reliable` is `true` only when the model had
+sufficient history behind it. A probability of 0.69 with
+`supervised_probability_reliable: false` is the model's answer to an empty
+feature vector, not a risk estimate, and must not be read as one.
+
+### Serving
+
+```python
+scorer = RiskScorer(db)
+result = scorer.calculate_risk_score(wallet_address, chain, transactions)
+```
+
+The engine degrades safely at every step: no model file, an incompatible
+model file, a database without the graph tables, or a wallet with three
+transactions — all produce a valid deterministic score and an explicit
+evidence-quality tier (`high` / `behavioral` / `limited`).
+
+| Setting | Default | Purpose |
+|---------|---------|---------|
+| `ML_RISK_ENABLED` | `True` | Master switch for behavioral scoring |
+| `ML_SUPERVISED_ENABLED` | `True` | Use the supervised model in fusion |
+| `ML_MODEL_PATH` | `models/risk_anomaly_model.joblib` | Anomaly bundle |
+| `ML_SUPERVISED_MODEL_PATH` | `models/risk_supervised_model.joblib` | Supervised bundle |
+| `ML_MIN_TRANSACTIONS` | `5` | Minimum history for a confident behavioral call |
+| `ML_BURST_WINDOW_SECONDS` | `3600` | Burst-detection window |
+| `ML_RAPID_PASSTHROUGH_WINDOW_SECONDS` | `86400` | Pass-through matching window |
+| `ML_CONTAMINATION` | `0.1` | Expected outlier rate for the Isolation Forest |
+| `ML_N_ESTIMATORS` | `200` | Trees in the Isolation Forest |
+| `ML_RANDOM_STATE` | `42` | Seed for reproducible training |
+| `ML_GRAPH_MAX_HOPS` | `3` | Traversal depth for graph features |
+| `ML_HARVEST_TX_LIMIT` | `100` | Transactions fetched per wallet while harvesting |
+
+Model bundles and harvested datasets are gitignored — they are build
+artifacts, reproducible from `scripts/train_risk_model.py`.
+
+### Drift monitoring
+
+A model that was fitted on last year's population keeps scoring after the
+population has moved on, and nothing in the serving path would notice.
+The supervised bundle therefore records the **score distribution it was
+trained on** — a 100-point quantile grid of the in-sample positive-class
+probabilities — and `src/risk/monitoring.py` compares a live batch of
+scores against it.
+
+| Measure | Meaning | Warning | Alert |
+|---------|---------|---------|-------|
+| PSI (population stability index) | How far the live score distribution has moved, in equal-frequency bins taken from the reference | 0.10 | 0.25 |
+| KS (two-sample Kolmogorov–Smirnov) | The largest gap between the two empirical CDFs | 0.10 | 0.20 |
+
+`DriftMonitor.check(scores)` returns a report with a status of `ok`,
+`warning` or `alert`, the metric that tripped it, and the decile grids of
+both distributions for plotting. `DriftMonitor.from_reference_quantiles`
+rebuilds the monitor from the persisted grid alone, which is what the
+serving path has. Degenerate inputs (an empty batch, a constant score)
+are reported as inconclusive rather than as a false alarm.
+
+The check is runnable, not just theoretical:
+
+```bash
+python scripts/check_risk_drift.py --days 30 --json-out docs/risk_drift.json
+```
+
+It reads the reference grid out of the served model bundle, pulls the
+`supervised_risk_probability` recorded on every completed analysis, and
+reports PSI and KS for that window. Scores computed without sufficient
+wallet history are excluded by default (they are the model's answer to an
+empty feature vector, not a measurement), and the exclusion is reported
+rather than hidden. The exit code is `1` on an alert, so the script can be
+wired into a cron job or a CI check.
+
+### Harvesting under free-tier quotas
+
+The explorers used for harvesting (Etherscan, BlockCypher) quota per IP, so
+a large sweep eventually answers `429`. The harvester therefore
+
+* paces itself per chain — Ethereum is held to two concurrent requests
+  and a 0.35 s delay, which keeps the sweep under the free tier's five
+  calls per second; BlockCypher's free tier answers 429 almost at once,
+  so it is run strictly one at a time,
+* retries a 429 with exponential backoff instead of treating it as "this
+  address has no transactions",
+* recognises a rate limit in both of the shapes the explorers use it —
+  HTTP 429, and Etherscan's HTTP 200 with a `Max rate limit reached`
+  body, which carries no status code at all,
+* **abandons a chain** after six consecutive rate-limited wallets rather
+  than paying a backoff cycle per remaining address, and keeps the samples
+  collected so far, and
+* records the outcome in the harvest statistics (`rate_limited`,
+  `aborted_chains`), which appear in the training report.
+
+Because the matched-control gate rejects most fresh wallets, the harvester
+considers roughly four times as many candidate addresses as it keeps
+negatives. Those candidates cost API quota, so a chain that throttles
+part-way through contributes fewer negatives than it was asked for — the
+harvest statistics show exactly how many were rejected and why.
+
+Chain credentials are passed as query parameters, so any error message that
+embeds the request URL is redacted before it reaches the log file.
+
+Harvests are run one chain at a time and cached separately, because the
+explorer tiers quota per IP and a Bitcoin sweep and an Ethereum sweep are
+often hours apart. The cached datasets are merged before training:
+
+```bash
+python scripts/merge_datasets.py --out data/risk_training_dataset_v4.json \
+    data/risk_training_dataset_v3.json data/risk_training_dataset_btc.json
+```
+
+The merge is a union on `(chain, address)`: a wallet present in both files
+appears once, and the later file's features win, because a re-harvest of
+the same wallet has fresher data. The harvest counters of every file are
+added together, and the abandoned-chain lists are unioned, so the merged
+report still accounts for what was lost to rate limiting.
+
+---
 
 ### Risk Scoring Example
 
@@ -618,7 +1071,48 @@ class AttributionResult:
     ],
     "factor_count": int,
     "description": str,
-    "timestamp": str
+    "timestamp": str,
+
+    # --- behavioral model layer (additive) ---
+    "ml_anomaly_score": float,          # 0-100 unsupervised anomaly score
+    "supervised_risk_probability": float,  # 0-1 calibrated risk probability
+    "supervised_model_available": bool,
+    "known_risk_match": bool,           # verified sanctions hit
+    "known_risk_evidence": dict,        # structured sanction details
+    "behavioral_findings": [str],       # elevated-vs-baseline observations
+    "behavioral_attributions": [        # per-feature contribution to the score
+        {
+            "feature": str,
+            "value": float,
+            "ablation_value": float,
+            "contribution": float,       # drop in probability when ablated
+            "direction": str             # increases_risk | decreases_risk
+        }
+    ],
+    "evidence_quality": str,            # high | behavioral | limited
+    "data_completeness": float,         # 0-1 share of usable evidence
+    "graph_features": dict | None,      # structural + proximity graph evidence
+    "score_breakdown": {
+        "deterministic_score": int,
+        "rule_based": int,              # alias of deterministic_score
+        "ml_behavioral_contribution": int,
+        "behavioral_contribution": int, # alias
+        "adaptive_ml_factor": float,
+        "ml_anomaly_score": float,
+        "max_ml_contribution": int,
+        "fused_score": int,
+        "sanctions_floor_adjustment": int,
+        "clipped": bool,
+        "final_score": int,
+        "known_risk_floor_applied": bool,
+        "ml_model_available": bool,
+        "supervised_model_available": bool,
+        "supervised_risk_probability": float,
+        "anomaly_signal": float,
+        "supervised_signal": float,
+        "behavioral_signal": float,
+        "graph_features_available": bool,
+    },
 }
 ```
 
@@ -663,9 +1157,12 @@ MEDIUM_THRESHOLD = 40
 - **Range:** 0-100%, categorized into 4 levels
 
 ### Risk Scoring
-- **Additive model** - sum of all risk factors
-- **Sanction-weighted** - direct sanctions heavily penalized
-- **Behavior-analyzed** - patterns flagged automatically
+- **Two-layer additive model** - deterministic intelligence plus a bounded,
+  adaptive behavioral ML contribution
+- **Sanction-weighted** - direct sanctions dominate and floor the score at 80
+- **Trained, not hand-tuned** - the behavioral layer is a calibrated
+  gradient-boosted model evaluated on a temporal walk-forward split
+- **Explainable** - full additive breakdown plus per-feature attribution
 - **Range:** 0-100, categorized into 4 levels
 
 ### Key Differences
@@ -674,11 +1171,11 @@ MEDIUM_THRESHOLD = 40
 |--------|-----------|------|
 | **Purpose** | VASP attribution accuracy | Threat level assessment |
 | **Direction** | Higher = more certain | Higher = more dangerous |
-| **Model** | Multiplicative factors | Additive factors |
-| **Primary Factor** | Hop distance | Sanctions/associations |
+| **Model** | Multiplicative factors | Additive layers (deterministic + bounded ML) |
+| **Primary Factor** | Hop distance | Sanctions/associations, then trained behavioral model |
 | **Capped** | Yes (100%) | Yes (100) |
 
 ---
 
-**Last Updated:** 2026-09-06  
-**Version:** 1.0
+**Last Updated:** 2026-11-25  
+**Version:** 2.0

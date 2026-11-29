@@ -219,7 +219,8 @@ class EthereumAPI(BlockchainAPI):
         self,
         address: str,
         limit: int = 100,
-        offset: int = 0
+        offset: int = 0,
+        sort: str = "desc",
     ) -> List[Transaction]:
         """Get Ethereum transaction history (native ETH transfers only)."""
         if not self.validate_address(address):
@@ -236,7 +237,7 @@ class EthereumAPI(BlockchainAPI):
             "endblock": 99999999,
             "page": (offset // limit) + 1,
             "offset": limit,
-            "sort": "desc",
+            "sort": sort,
         })
 
         raw = self._result_list(data, "txlist", address)
@@ -273,12 +274,63 @@ class EthereumAPI(BlockchainAPI):
                 fee=fee_eth,
                 confirmations=int(tx_data.get('confirmations', '0')),
                 status=status,
-                asset="ETH"
+                asset="ETH",
+                tx_type="normal",
             ))
 
         logger.debug(
             f"Etherscan txlist {address}: raw={len(raw)} normalized={len(transactions)} "
-            f"outgoing={outgoing} incoming={incoming} (page={(offset // limit) + 1}, offset={limit})"
+            f"outgoing={outgoing} incoming={incoming} (page={(offset // limit) + 1}, offset={limit}, sort={sort})"
+        )
+        return transactions
+
+    async def get_internal_transactions(
+        self,
+        address: str,
+        limit: int = 500,
+        sort: str = "desc",
+    ) -> List[Transaction]:
+        """Get Ethereum internal transactions (contract-initiated ETH transfers)."""
+        if not self.validate_address(address):
+            raise ValueError(f"Invalid Ethereum address: {address}")
+
+        limit = min(limit, self.MAX_PAGE_SIZE)
+        data = await self._request({
+            "module": "account",
+            "action": "txlistinternal",
+            "address": address,
+            "startblock": 0,
+            "endblock": 99999999,
+            "page": 1,
+            "offset": limit,
+            "sort": sort,
+        })
+
+        raw = self._result_list(data, "txlistinternal", address)
+        transactions: List[Transaction] = []
+        for tx_data in raw:
+            value_eth = int(tx_data.get('value', '0') or '0') / 1e18
+            status = "failed" if tx_data.get('isError') == '1' else "success"
+            from_address = tx_data.get('from') or 'unknown'
+            to_address = tx_data.get('to') or tx_data.get('contractAddress') or 'contract_creation'
+            ts_raw = tx_data.get('timeStamp')
+            ts = datetime.fromtimestamp(int(ts_raw)) if ts_raw else None
+            transactions.append(Transaction(
+                tx_hash=tx_data.get('hash', ''),
+                from_address=from_address,
+                to_address=to_address,
+                value=value_eth,
+                timestamp=ts,
+                block_number=int(tx_data.get('blockNumber', '0') or '0'),
+                fee=0.0,
+                confirmations=0,
+                status=status,
+                asset="ETH",
+                tx_type="internal",
+            ))
+
+        logger.debug(
+            f"Etherscan txlistinternal {address}: raw={len(raw)} normalized={len(transactions)}"
         )
         return transactions
 
@@ -333,7 +385,8 @@ class EthereumAPI(BlockchainAPI):
         self,
         address: str,
         contract_address: Optional[str] = None,
-        limit: int = 100
+        limit: int = 100,
+        sort: str = "desc",
     ) -> List[Transaction]:
         """Get ERC-20 token transaction history."""
         # Cap at API maximum
@@ -347,7 +400,7 @@ class EthereumAPI(BlockchainAPI):
             "endblock": 99999999,
             "page": 1,
             "offset": limit,
-            "sort": "desc",
+            "sort": sort,
         }
 
         if contract_address:
@@ -382,7 +435,9 @@ class EthereumAPI(BlockchainAPI):
                 fee=0.0,  # ERC-20 transfers don't have separate fees
                 confirmations=int(tx_data.get('confirmations', '0')),
                 status="success",
-                asset=tx_data.get('tokenSymbol') or "ERC20"
+                asset=tx_data.get('tokenSymbol') or "ERC20",
+                tx_type="erc20",
+                contract_address=(tx_data.get('contractAddress') or "").lower() or None,
             ))
 
         logger.debug(
@@ -390,3 +445,72 @@ class EthereumAPI(BlockchainAPI):
             f"outgoing={outgoing} incoming={incoming}"
         )
         return transactions
+
+    async def get_full_history(
+        self,
+        address: str,
+        tx_limit: int = 1000,
+        internal_limit: int = 500,
+        erc20_limit: int = 500,
+    ) -> List[Transaction]:
+        """Fetch comprehensive Ethereum history: normal ETH, internal ETH, and ERC-20.
+
+        Also defends against post-exploit dusting floods: if ``txlist`` fills
+        the page limit (``tx_limit``) and >85% of fetched native transfers are
+        tiny dust (< 1e-4 ETH), also fetches the earliest ``sort="asc"`` page
+        so the wallet's real heist/funding activity is never pushed off the
+        window by address-poisoning spam.
+        """
+        if not self.validate_address(address):
+            raise ValueError(f"Invalid Ethereum address: {address}")
+
+        combined: List[Transaction] = []
+        seen_normal: set = set()
+
+        normal_txs = await self.get_transactions(address, limit=tx_limit, sort="desc")
+        for tx in normal_txs:
+            key = (tx.tx_hash.lower(), tx.from_address.lower(), tx.to_address.lower())
+            if key not in seen_normal:
+                seen_normal.add(key)
+                combined.append(tx)
+
+        # Anti-dust-flood safeguard: if the most recent page is saturated with
+        # tiny dust spam, also pull the earliest transactions so historical
+        # high-value activity isn't eclipsed.
+        if len(normal_txs) >= tx_limit:
+            dust_count = sum(1 for t in normal_txs if 0.0 < t.value < 1e-4)
+            if dust_count / max(len(normal_txs), 1) >= 0.80:
+                await asyncio.sleep(0.25)
+                try:
+                    early_txs = await self.get_transactions(
+                        address, limit=min(500, tx_limit), sort="asc"
+                    )
+                    for tx in early_txs:
+                        key = (tx.tx_hash.lower(), tx.from_address.lower(), tx.to_address.lower())
+                        if key not in seen_normal:
+                            seen_normal.add(key)
+                            combined.append(tx)
+                except Exception as exc:
+                    logger.warning(f"Early txlist fallback failed for {address}: {exc}")
+
+        if internal_limit > 0:
+            await asyncio.sleep(0.22)
+            try:
+                internal_txs = await self.get_internal_transactions(address, limit=internal_limit)
+                combined.extend(internal_txs)
+            except Exception as exc:
+                logger.warning(f"Internal tx fetch failed for {address}: {exc}")
+
+        if erc20_limit > 0:
+            await asyncio.sleep(0.22)
+            try:
+                erc20_txs = await self.get_erc20_transactions(address, limit=erc20_limit)
+                combined.extend(erc20_txs)
+            except Exception as exc:
+                logger.warning(f"ERC-20 tx fetch failed for {address}: {exc}")
+
+        logger.info(
+            f"Ethereum full history for {address}: total={len(combined)} "
+            f"(normal={len(seen_normal)}, internal+erc20={len(combined) - len(seen_normal)})"
+        )
+        return combined

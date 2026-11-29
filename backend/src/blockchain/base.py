@@ -42,6 +42,8 @@ class Transaction:
     confirmations: int
     status: str  # success, failed, pending
     asset: Optional[str] = None  # e.g. "ETH" or an ERC-20 token symbol
+    tx_type: str = "normal"  # "normal", "internal", "erc20"
+    contract_address: Optional[str] = None  # ERC-20 token contract when tx_type == "erc20"
 
 
 @dataclass

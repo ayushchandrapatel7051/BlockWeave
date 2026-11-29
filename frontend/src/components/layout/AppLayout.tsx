@@ -123,15 +123,12 @@ function StatusBar() {
   return (
     <footer className="status-bar mono">
       <span className="status-live">● LIVE</span>
-      <span>BTC 857,041</span>
-      <span>ETH 22,410,882</span>
-      <span>TRX 71,204,915</span>
-      <span>BSC 48,102,338</span>
-      <span>SOL 294,881,207</span>
+      <span>ETHEREUM MAINNET</span>
+      <span>ETHERSCAN V2</span>
+      <span>OFAC + EXPLOIT INTEL</span>
       <div className="status-right">
         <span>SAHYOG sync 2s</span>
-        <span>OFAC 2m ago</span>
-        <span>LATENCY 42ms</span>
+        <span>MODEL v4 ENSEMBLE</span>
         <span>
           {now ? `${now.toISOString().replace('T', ' ').slice(0, 19)} UTC` : '— --:--:-- UTC'}
         </span>

@@ -89,6 +89,11 @@ class Analysis(Base):
     risk_score = Column(Integer, nullable=True)
     risk_level = Column(String(20), nullable=True)  # low, medium, high, critical
     risk_factors = Column(JSON, nullable=True)
+    # Full risk-engine output (model provenance, score breakdown, behavioral
+    # attributions, evidence quality). The three columns above stay as the
+    # compact, queryable summary; this holds the detail the analyst UI and
+    # the case export need.
+    risk_assessment = Column(JSON, nullable=True)
 
     # Transaction graph (nodes/edges explored during the trace), stored
     # separately from the attribution path: {root, nodes, edges, attribution_path}
@@ -135,7 +140,13 @@ class SanctionedAddress(Base):
     __tablename__ = "sanctioned_addresses"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    # Lower-cased address — the lookup key used across the application.
     address = Column(String(255), nullable=False, index=True)
+    # Original-cased address as published by the source list. Bitcoin and
+    # Tron addresses are Base58 and case-sensitive, so the lower-cased form
+    # cannot be used for chain-API calls (nor checksum-validated). This
+    # column preserves the canonical form for those calls.
+    address_canonical = Column(String(255), nullable=True, index=True)
     chain = Column(String(50), nullable=False, index=True)
     entity_name = Column(String(500), nullable=True)
     sanction_type = Column(String(100), nullable=True)  # OFAC, UN, EU, ransomware, darknet

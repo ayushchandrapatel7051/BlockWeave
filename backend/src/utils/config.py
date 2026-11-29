@@ -72,6 +72,29 @@ class Settings(BaseSettings):
     MIN_CONFIDENCE_SCORE: int = Field(default=60)
     MAX_CONCURRENT_ANALYSES: int = Field(default=50)
 
+    # Machine Learning - behavioral anomaly detection
+    # Master switch for behavioral ML scoring inside the risk engine.
+    ML_RISK_ENABLED: bool = Field(default=True)
+    # Path to the persisted IsolationForest bundle (never committed to git).
+    ML_MODEL_PATH: str = Field(default="models/risk_anomaly_model.joblib")
+    ML_CONTAMINATION: float = Field(default=0.1)
+    ML_N_ESTIMATORS: int = Field(default=200)
+    ML_RANDOM_STATE: int = Field(default=42)
+    # Behavioral feature extraction windows (seconds / transaction counts).
+    ML_BURST_WINDOW_SECONDS: int = Field(default=3600)
+    ML_RAPID_PASSTHROUGH_WINDOW_SECONDS: int = Field(default=86400)
+    ML_MIN_TRANSACTIONS: int = Field(default=5)
+
+    # Supervised (weak-label) risk model — the primary behavioral signal.
+    ML_SUPERVISED_ENABLED: bool = Field(default=True)
+    ML_SUPERVISED_MODEL_PATH: str = Field(
+        default="models/risk_supervised_model.joblib"
+    )
+    # Maximum graph expansion depth used when harvesting training data.
+    ML_GRAPH_MAX_HOPS: int = Field(default=3)
+    # Number of transactions fetched per address when harvesting history.
+    ML_HARVEST_TX_LIMIT: int = Field(default=100)
+
     # VASP Database
     VASP_DB_UPDATE_INTERVAL_HOURS: int = Field(default=24)
 

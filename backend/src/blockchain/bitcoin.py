@@ -8,6 +8,7 @@ import aiohttp
 from src.blockchain.base import BlockchainAPI, Transaction, WalletInfo
 from src.utils.config import settings
 from src.utils.logger import logger
+from src.utils.redaction import redact
 
 
 class BitcoinAPI(BlockchainAPI):
@@ -19,24 +20,62 @@ class BitcoinAPI(BlockchainAPI):
         self.chain_name = "bitcoin"
 
     def validate_address(self, address: str) -> bool:
-        """Validate Bitcoin address format."""
+        """Validate Bitcoin address format.
+
+        Legacy Base58 addresses (P2PKH ``1...``, P2SH ``3...``) are
+        matched exactly as before — they are case-sensitive.
+
+        Bech32 segwit addresses (``bc1...``) are case-insensitive per
+        BIP-173, but must not be mixed-case: an all-lower-case or an
+        all-upper-case address is accepted, a mixed-case one is
+        rejected. Use :meth:`normalize_address` to obtain the canonical
+        (lower-case) form of a bech32 address.
+        """
+        if not address or not isinstance(address, str):
+            return False
         # Legacy P2PKH (starts with 1)
         legacy_pattern = r'^1[a-km-zA-HJ-NP-Z1-9]{25,34}$'
         # P2SH (starts with 3)
         p2sh_pattern = r'^3[a-km-zA-HJ-NP-Z1-9]{25,34}$'
-        # Bech32 (starts with bc1)
-        bech32_pattern = r'^bc1[a-z0-9]{39,59}$'
 
-        return bool(
-            re.match(legacy_pattern, address) or
-            re.match(p2sh_pattern, address) or
-            re.match(bech32_pattern, address)
-        )
+        if re.match(legacy_pattern, address) or re.match(p2sh_pattern, address):
+            return True
+
+        return self._is_bech32_address(address)
+
+    @staticmethod
+    def _is_bech32_address(address: str) -> bool:
+        """True for a bech32 segwit address of a single case.
+
+        BIP-173: a bech32 string is either entirely lower-case or
+        entirely upper-case; mixing the two is invalid.
+        """
+        if not address or not isinstance(address, str):
+            return False
+        # Bech32 (starts with bc1) — the data part is case-insensitive.
+        if not re.match(r'^bc1[0-9A-Za-z]{39,59}$', address, re.IGNORECASE):
+            return False
+        return address == address.lower() or address == address.upper()
+
+    def normalize_address(self, address: str) -> str:
+        """Return the canonical form of ``address``.
+
+        Bech32 segwit addresses are case-insensitive, so an all-upper-case
+        address is normalised to lower case. Legacy Base58 addresses are
+        case-sensitive and are returned unchanged.
+        """
+        if address and self._is_bech32_address(address):
+            return address.lower()
+        return address
 
     async def get_wallet_info(self, address: str) -> WalletInfo:
         """Get Bitcoin wallet information."""
         if not self.validate_address(address):
             raise ValueError(f"Invalid Bitcoin address: {address}")
+
+        # Bech32 addresses are case-insensitive: use the canonical
+        # lower-case form for the API request.
+        address = self.normalize_address(address)
 
         url = f"{self.base_url}/addrs/{address}/balance"
         if self.api_key:
@@ -62,7 +101,9 @@ class BitcoinAPI(BlockchainAPI):
             )
 
         except aiohttp.ClientError as e:
-            logger.error(f"Error fetching Bitcoin wallet info for {address}: {e}")
+            logger.error(
+                f"Error fetching Bitcoin wallet info for {address}: {redact(str(e))}"
+            )
             raise
 
     async def get_balance(self, address: str) -> float:
@@ -80,6 +121,11 @@ class BitcoinAPI(BlockchainAPI):
         if not self.validate_address(address):
             raise ValueError(f"Invalid Bitcoin address: {address}")
 
+        # Bech32 addresses are case-insensitive: use the canonical
+        # lower-case form for the API request and for the comparisons
+        # against the addresses returned by the API.
+        address = self.normalize_address(address)
+
         url = f"{self.base_url}/addrs/{address}/full"
         params = {"limit": min(limit, 50)}  # BlockCypher max is 50 per page
         if self.api_key:
@@ -95,7 +141,7 @@ class BitcoinAPI(BlockchainAPI):
             for tx_data in data.get('txs', [])[:limit]:
                 # Determine if this address is sender or receiver
                 is_sender = any(
-                    inp.get('addresses', [None])[0] == address
+                    self.normalize_address(inp.get('addresses', [None])[0]) == address
                     for inp in tx_data.get('inputs', [])
                     if inp.get('addresses')
                 )
@@ -108,7 +154,9 @@ class BitcoinAPI(BlockchainAPI):
                 if is_sender:
                     # Sum outputs to other addresses
                     for out in tx_data.get('outputs', []):
-                        out_addresses = out.get('addresses', [])
+                        out_addresses = [
+                            self.normalize_address(a) for a in out.get('addresses', [])
+                        ]
                         if out_addresses and out_addresses[0] != address:
                             value += out.get('value', 0)
                             to_addr = out_addresses[0]
@@ -116,13 +164,18 @@ class BitcoinAPI(BlockchainAPI):
                 else:
                     # Sum inputs to this address
                     for out in tx_data.get('outputs', []):
-                        out_addresses = out.get('addresses', [])
+                        out_addresses = [
+                            self.normalize_address(a) for a in out.get('addresses', [])
+                        ]
                         if out_addresses and out_addresses[0] == address:
                             value += out.get('value', 0)
                             to_addr = address
                     # Get first input address
                     if tx_data.get('inputs'):
-                        input_addresses = tx_data['inputs'][0].get('addresses', [])
+                        input_addresses = [
+                            self.normalize_address(a)
+                            for a in tx_data['inputs'][0].get('addresses', [])
+                        ]
                         if input_addresses:
                             from_addr = input_addresses[0]
 
@@ -148,7 +201,9 @@ class BitcoinAPI(BlockchainAPI):
             return transactions
 
         except aiohttp.ClientError as e:
-            logger.error(f"Error fetching Bitcoin transactions for {address}: {e}")
+            logger.error(
+                f"Error fetching Bitcoin transactions for {address}: {redact(str(e))}"
+            )
             raise
 
     async def get_transaction(self, tx_hash: str) -> Transaction:
@@ -190,5 +245,7 @@ class BitcoinAPI(BlockchainAPI):
             )
 
         except aiohttp.ClientError as e:
-            logger.error(f"Error fetching Bitcoin transaction {tx_hash}: {e}")
+            logger.error(
+                f"Error fetching Bitcoin transaction {tx_hash}: {redact(str(e))}"
+            )
             raise

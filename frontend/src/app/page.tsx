@@ -175,7 +175,7 @@ export default function Dashboard() {
     setLoading(true);
     setError(null);
     try {
-      const result = await apiClient.analyzeWallet({ wallet_address: wallet.trim() });
+      const result = await apiClient.analyzeWallet({ wallet_address: wallet.trim(), chain: 'ethereum' });
       if (result?.analysis_id) {
         // Carry the chosen timeframe into the analysis page via the URL so the
         // graph loads with the same window the user picked here.
@@ -360,7 +360,7 @@ export default function Dashboard() {
                       value={wallet}
                       onChange={event => setWallet(event.target.value)}
                       onKeyDown={event => event.key === 'Enter' && analyze()}
-                      placeholder="Wallet address..."
+                      placeholder="0x... Ethereum mainnet wallet address"
                       style={{
                         flex: 1,
                         height: 38,
@@ -440,10 +440,10 @@ export default function Dashboard() {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   {[
-                    ['0x28C6c06298d514Db089934071355E5743bf21d60', 'Binance Hot Wallet'],
-                    ['0x71660c4005BA85c37ccec55d0C4493E66Fe775d3', 'Coinbase Wallet'],
-                    ['0x2910543Af39abA0Cd09dBb2D50200b3E800A63D2', 'Kraken Exchange'],
-                    ['0x876EabF441B2EE5B5b0554Fd502a8E0600950cFa', 'Bitfinex Hot Wallet'],
+                    ['0x5227f603c1ee34ce3c06efe6477003bdfccb2f8c', 'Binance Exploiter 2 (High Risk)'],
+                    ['0x098b716b8aaf21512996dc57eb0615e2383e2f96', 'Lazarus Group · Ronin (OFAC)'],
+                    ['0x28C6c06298d514Db089934071355E5743bf21d60', 'Binance 14 Hot Wallet (VASP)'],
+                    ['0x71660c4005BA85c37ccec55d0C4493E66Fe775d3', 'Coinbase Hot Wallet (VASP)'],
                   ].map(([addr, label]) => (
                     <button
                       key={addr}

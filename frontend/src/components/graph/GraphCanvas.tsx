@@ -6,11 +6,14 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 export interface GraphNodeData {
   address?: string;
-  type?: 'suspect' | 'vasp' | 'mixer' | 'intermediary' | 'unknown';
+  type?: 'suspect' | 'vasp' | 'mixer' | 'sanctioned' | 'intermediary' | 'unknown';
   balance?: number;
   risk?: number;
   confidence?: number;
   label?: string;
+  entityName?: string;
+  sanctionType?: string;
+  isSanctioned?: boolean;
   onPath?: boolean;
 }
 export interface GraphNode { id: string; position: { x: number; y: number }; data: GraphNodeData; }
@@ -41,10 +44,10 @@ interface Props {
 
 const COLORS: Record<string, string> = {
   suspect: '#ffaa00', target: '#ffaa00', vasp: '#22d38a',
-  mixer: '#ff4050', intermediary: '#ffb020', unknown: '#ffb020',
+  mixer: '#ff4050', sanctioned: '#ef4444', intermediary: '#ffb020', unknown: '#ffb020',
 };
 const NODE_WIDTH: Record<string, number> = {
-  suspect: 1.55, target: 1.55, vasp: 1.5, mixer: 1.35, intermediary: 1.25, unknown: 1.25,
+  suspect: 1.55, target: 1.55, vasp: 1.5, mixer: 1.4, sanctioned: 1.45, intermediary: 1.25, unknown: 1.25,
 };
 
 function typeOf(node: GraphNode) { return node.data?.type || 'unknown'; }
@@ -422,17 +425,33 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
   const labelsRef = useRef(showLabels);
   const clickRef = useRef(onNodeClick);
   const clockRef = useRef<THREE.Clock | null>(null);
-  // `pathMode` keeps the canvas in path-focused view (off-path nodes/edges dimmed).
-  // `replayNonce` increments to re-run the intro animation without re-creating the scene.
-  const [pathMode, setPathMode] = useState(true);
-  const [replayNonce, setReplayNonce] = useState(0);
-  const pathModeRef = useRef(true);
-  pathModeRef.current = pathMode;
   // Disable path-focus entirely when no node lies on the attribution path —
   // otherwise the focus phase would dim the whole graph.
   const hasPath = nodes.some(n => n.data?.onPath);
+  const hasPathRef = useRef(hasPath);
+  hasPathRef.current = hasPath;
+
+  // `pathMode` keeps the canvas in path-focused view (off-path nodes/edges hidden).
+  // `replayNonce` increments to re-run the intro animation without re-creating the scene.
+  const [pathMode, setPathMode] = useState(hasPath);
+  const [replayNonce, setReplayNonce] = useState(0);
+  const pathModeRef = useRef(hasPath);
+  pathModeRef.current = pathMode;
+  const instantModeRef = useRef(false);
   labelsRef.current = showLabels;
   clickRef.current = onNodeClick;
+
+  // Keep `pathMode` synced when `hasPath` changes (e.g. timeframe filter or
+  // analysis without a VASP path must automatically show the Full graph).
+  useEffect(() => {
+    if (!hasPath) {
+      instantModeRef.current = true;
+      setPathMode(false);
+    } else {
+      instantModeRef.current = false;
+      setPathMode(true);
+    }
+  }, [hasPath]);
 
   // Reset the animation clock on replay — re-runs the intro animation without
   // re-creating the Three.js scene.
@@ -681,9 +700,12 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
       const hoveredId = stateRef.current.hovered;
       const selectedId = stateRef.current.selected;
 
-      // Path-focus dim factor (fades 1 → NON_PATH_MIN over FOCUS_START..FOCUS_END)
-      const focusT = Math.max(0, Math.min(1, (t - FOCUS_START) / (FOCUS_END - FOCUS_START)));
-      const focusActive = pathModeRef.current;
+      // Path-focus dim factor (fades 1 → NON_PATH_MIN over FOCUS_START..FOCUS_END,
+      // or snaps immediately when the user clicks Path / Full manually).
+      const focusActive = pathModeRef.current && hasPathRef.current;
+      const focusT = instantModeRef.current
+        ? 1
+        : Math.max(0, Math.min(1, (t - FOCUS_START) / (FOCUS_END - FOCUS_START)));
       const camDist = camera.position.length();
       const labelVisibility = labelsRef.current ? showLabelsAt(camDist) : 0;
 
@@ -789,19 +811,44 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     cam.position.sub(controls.target).multiplyScalar(factor).add(controls.target);
     controls.update();
   };
-  const resetView = () => {
+  const fitCamera = (targetPathOnly: boolean) => {
     const cam = cameraRef.current, controls = controlsRef.current;
     if (!cam || !controls) return;
-    // Refit the camera using the actual node bounding box and the current
-    // container aspect. Centers the network back inside the left panel.
     const positions = layout === 'radial' ? radialPositions(nodes, edges) : null;
-    const bounds = nodeBounds(nodes, positions);
+    const subset = targetPathOnly ? nodes.filter(n => n.data?.onPath) : nodes;
+    const fitNodes = subset.length > 0 ? subset : nodes;
+    const bounds = nodeBounds(fitNodes, positions);
     const aspect = cam.aspect || 1;
-    const resetDistance = cameraDistanceFor(bounds, aspect);
-    cam.position.set(0, 0, resetDistance);
-    cam.lookAt(0, 0, 0);
-    controls.target.set(0, 0, 0);
+    const dist = cameraDistanceFor(bounds, aspect);
+    // Center camera on the subset's midpoint when viewing Path mode
+    let cx = 0, cy = 0;
+    if (targetPathOnly && fitNodes.length > 0) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const n of fitNodes) {
+        const p = positions?.get(n.id) ?? forcePosition(n);
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      if (Number.isFinite(minX)) {
+        cx = (minX + maxX) / 2;
+        cy = (minY + maxY) / 2;
+      }
+    }
+    cam.position.set(cx, cy, dist);
+    controls.target.set(cx, cy, 0);
+    cam.lookAt(cx, cy, 0);
     controls.update();
+  };
+  const resetView = () => fitCamera(pathMode && hasPath);
+
+  const switchMode = (toPath: boolean) => {
+    if (toPath && !hasPath) return;
+    instantModeRef.current = true;
+    pathModeRef.current = toPath;
+    setPathMode(toPath);
+    fitCamera(toPath);
   };
 
   const hovered = hover?.node;
@@ -813,33 +860,72 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
       <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
 
       <div style={{ position: 'absolute', left: 12, top: 12, display: 'flex', gap: 4, padding: 4, background: 'rgba(15,19,23,.9)', border: '1px solid var(--line)', borderRadius: 5 }}>
-        <button className={`mini-button ${pathMode ? 'active' : ''}`} onClick={() => setPathMode(true)} disabled={!hasPath}>Path</button>
-        <button className={`mini-button ${!pathMode ? 'active' : ''}`} onClick={() => setPathMode(false)}>Full</button>
-        <button className="mini-button" aria-label="Replay intro animation" title="Replay intro animation" onClick={() => setReplayNonce(n => n + 1)}>↻</button>
+        <button
+          className={`mini-button ${pathMode && hasPath ? 'active' : ''}`}
+          onClick={() => switchMode(true)}
+          disabled={!hasPath}
+          title={hasPath ? 'Focus on VASP attribution path' : 'No VASP attribution path found'}
+          style={!hasPath ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+        >
+          Path
+        </button>
+        <button
+          className={`mini-button ${!(pathMode && hasPath) ? 'active' : ''}`}
+          onClick={() => switchMode(false)}
+          title="Show full traced wallet network"
+        >
+          Full
+        </button>
+        <button
+          className="mini-button"
+          aria-label="Replay intro animation"
+          title="Replay intro animation"
+          onClick={() => { instantModeRef.current = false; setReplayNonce(n => n + 1); }}
+        >
+          ↻
+        </button>
         <button className="mini-button" aria-label="Zoom in" onClick={() => zoom(0.78)}>+</button>
         <button className="mini-button" aria-label="Zoom out" onClick={() => zoom(1.28)}>−</button>
         <button className="mini-button" aria-label="Reset view" onClick={resetView}>⌖</button>
       </div>
 
-      <div style={{ position: 'absolute', left: 12, bottom: 12, display: 'flex', gap: 12, alignItems: 'center', padding: '7px 10px', background: 'rgba(15,19,23,.9)', border: '1px solid var(--line)', borderRadius: 5, fontSize: 10, color: 'var(--ink-2)' }}>
+      <div style={{ position: 'absolute', left: 12, bottom: 14, display: 'flex', gap: 12, alignItems: 'center', padding: '7px 10px', background: 'rgba(15,19,23,.92)', border: '1px solid var(--line)', borderRadius: 5, fontSize: 10, color: 'var(--ink-2)' }}>
         <span><i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: '#f5a524', marginRight: 5, verticalAlign: 'middle' }} />Target</span>
         <span><i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: '#0a0d10', border: '1.5px solid #7a8794', marginRight: 5, verticalAlign: 'middle' }} />Wallet</span>
-        <span><i style={{ display: 'inline-block', width: 8, height: 8, background: '#0a0d10', border: '1.5px solid #ef4c4c', transform: 'rotate(45deg)', marginRight: 5, verticalAlign: 'middle' }} />Mixer</span>
-        <span><i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 2, background: '#0a0d10', border: '1.5px solid #6ba3ff', marginRight: 5, verticalAlign: 'middle' }} />VASP</span>
+        <span><i style={{ display: 'inline-block', width: 8, height: 8, background: '#0a0d10', border: '1.5px solid #ef4c4c', transform: 'rotate(45deg)', marginRight: 5, verticalAlign: 'middle' }} />Threat / Mixer</span>
+        <span><i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 2, background: '#0a0d10', border: '1.5px solid #22d38a', marginRight: 5, verticalAlign: 'middle' }} />VASP</span>
       </div>
 
-      {hovered && hover && (
-        <div style={{ position: 'absolute', left: hover.x + 14, top: hover.y + 14, width: 200, padding: 10, color: '#e6ebf1', background: 'rgba(15,19,23,.97)', border: '1px solid #2d3844', borderRadius: 5, fontSize: 11, pointerEvents: 'none', zIndex: 5 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color, letterSpacing: '.08em' }}>
-            <span style={{ width: 7, height: 7, borderRadius: '50%', background: color, display: 'inline-block' }} />
-            {type.toUpperCase()}
+      {hovered && hover && (() => {
+        const nodeRisk = hovered.data?.risk;
+        const riskTone = nodeRisk === undefined
+          ? '#7a8794'
+          : nodeRisk >= 80 ? '#ff4050' : nodeRisk >= 60 ? '#f5a524' : nodeRisk >= 40 ? '#eab308' : '#22d38a';
+        const badgeColor = hovered.data?.isSanctioned ? '#ff4050' : color;
+        return (
+          <div style={{ position: 'absolute', left: hover.x + 14, top: hover.y + 14, width: 230, padding: 10, color: '#e6ebf1', background: 'rgba(15,19,23,.97)', border: `1px solid ${hovered.data?.isSanctioned ? 'rgba(255,64,80,.6)' : '#2d3844'}`, borderRadius: 5, fontSize: 11, pointerEvents: 'none', zIndex: 5 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: badgeColor, letterSpacing: '.08em' }}>
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: badgeColor, display: 'inline-block' }} />
+              {hovered.data?.isSanctioned ? (hovered.data?.sanctionType ? `THREAT · ${hovered.data.sanctionType.toUpperCase()}` : 'SANCTIONED / EXPLOITER') : type.toUpperCase()}
+            </div>
+            {hovered.data?.entityName && (
+              <div style={{ marginTop: 4, fontWeight: 600, color: '#f3f6fa', fontSize: 11 }}>{hovered.data.entityName}</div>
+            )}
+            <div className="mono" style={{ margin: '6px 0', color: '#b6c0cc', fontSize: 10, overflowWrap: 'anywhere' }}>{hovered.data?.address || hovered.data?.label || hovered.id}</div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Risk score</span>
+              <strong style={{ color: riskTone }}>{nodeRisk !== undefined ? `${nodeRisk}/100` : 'Unscored'}</strong>
+            </div>
+            {hovered.data?.confidence !== undefined && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Attribution conf.</span><strong>{hovered.data.confidence}%</strong></div>}
+            {hovered.data?.balance !== undefined && (
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Balance</span>
+                <strong>{Number(hovered.data.balance).toFixed(4)} ETH</strong>
+              </div>
+            )}
           </div>
-          <div className="mono" style={{ margin: '7px 0', color: '#b6c0cc', fontSize: 10, overflowWrap: 'anywhere' }}>{hovered.data?.address || hovered.data?.label || hovered.id}</div>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Risk score</span><strong style={{ color }}>{hovered.data?.risk ?? 0}</strong></div>
-          {hovered.data?.confidence !== undefined && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Confidence</span><strong>{hovered.data.confidence}%</strong></div>}
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Balance</span><strong>{hovered.data?.balance ?? 0} ETH</strong></div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
