@@ -213,6 +213,7 @@ export interface CaseAnalysisSummary {
   vasp_type: string | null;
   confidence_score: number | null;
   hops: number | null;
+  vasp_address?: string | null;
   deposit_address: string | null;
   transaction_path: unknown;
   risk_score: number | null;

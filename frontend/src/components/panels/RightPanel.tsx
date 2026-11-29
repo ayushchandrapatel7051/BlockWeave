@@ -11,7 +11,8 @@ interface Analysis {
   attribution?: {
     vasp_name: string; vasp_type: string; confidence_score: number;
     confidence_level: string; hops: number; path: string[];
-    deposit_address: string; total_value_traced: number;
+    vasp_address?: string; deposit_address: string; direction?: string;
+    total_value_traced: number;
   } | null;
   risk_assessment?: {
     risk_score: number; risk_level: string;
@@ -51,11 +52,24 @@ interface Props {
   vaspFound?: boolean;
   onCreateCase?: () => void;
   caseSaved?: boolean;
+  attributionOutsideWindow?: boolean;
+  attributionDate?: string | null;
+  timeframeLabel?: string;
 }
 
 const trunc = (addr: string) => (addr.length > 14 ? `${addr.slice(0, 8)}...${addr.slice(-6)}` : addr);
 
-export default function RightPanel({ selectedNode, analysis, phase = 'ready', vaspFound, onCreateCase, caseSaved }: Props) {
+export default function RightPanel({
+  selectedNode,
+  analysis,
+  phase = 'ready',
+  vaspFound,
+  onCreateCase,
+  caseSaved,
+  attributionOutsideWindow = false,
+  attributionDate = null,
+  timeframeLabel,
+}: Props) {
   const [tab, setTab] = useState('overview');
   const [copied, setCopied] = useState(false);
 
@@ -113,10 +127,31 @@ export default function RightPanel({ selectedNode, analysis, phase = 'ready', va
                       {attr.vasp_type} · {attr.hops} hop{attr.hops === 1 ? '' : 's'} · {attr.confidence_level.replace('_', ' ')}
                     </div>
                     <div className="mono" style={{ display: 'grid', gap: 8, color: 'var(--ink-2)', fontSize: 10 }}>
-                      <span>DEPOSIT<br /><b style={{ color: 'var(--ink-0)' }}>{trunc(attr.deposit_address)}</b></span>
+                      <span>
+                        {attr.direction === 'incoming' ? 'FUNDING SOURCE (exchange withdrawal)' : 'DEPOSIT'}
+                        <br />
+                        <b style={{ color: 'var(--ink-0)' }}>{trunc(attr.vasp_address || attr.deposit_address)}</b>
+                      </span>
                       <span>VALUE TRACED<br /><b style={{ color: 'var(--ink-0)' }}>{attr.total_value_traced} {analysis?.chain === 'bitcoin' ? 'BTC' : 'ETH'}</b></span>
                       <span>BALANCE<br /><b style={{ color: 'var(--ink-0)' }}>{analysis?.wallet_info?.balance ?? '—'}</b></span>
                     </div>
+                    {attributionOutsideWindow && (
+                      <div
+                        className="mono"
+                        style={{
+                          marginTop: 10,
+                          padding: '6px 8px',
+                          borderRadius: 4,
+                          fontSize: 10,
+                          color: 'var(--warn)',
+                          background: 'rgba(245, 165, 36, 0.08)',
+                          border: '1px dashed rgba(245, 165, 36, 0.45)',
+                        }}
+                      >
+                        Outside selected {timeframeLabel || 'time'} window
+                        {attributionDate ? ` (${attributionDate})` : ''} — shown dashed on graph.
+                      </div>
+                    )}
                   </>
                 ) : (
                   <div>

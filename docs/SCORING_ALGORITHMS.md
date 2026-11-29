@@ -156,31 +156,44 @@ def _calculate_time_recency(self, last_verified: Optional[datetime]) -> float:
         return max(0.85, 0.92 - ((years - 1) * 0.01))
 ```
 
-#### 5. Address Type Bonus
+#### 5. Address Type Bonus (Direction-Aware)
 
-**Weight:** +0 to +5%
+**Weight:** +0 to +5 percentage points (0–100 scale)
 
-Bonus based on the type of VASP address:
+Bonus based on the type of VASP address and whether the traced flow is outgoing (user → VASP) or incoming (VASP → user funding/withdrawal):
 
-| Address Type | Bonus | Description |
-|--------------|-------|-------------|
-| Deposit address | +5% | Known deposit address |
-| Hot wallet | +4% | Exchange hot wallet |
-| Cold wallet | +2.5% | Exchange cold storage |
-| Unknown | +0% | Unknown type |
+| Address Type | Outgoing / Direct | Incoming (Funding Source) | Description |
+|--------------|-------------------|---------------------------|-------------|
+| Deposit address | +5.0% | +0.0% | Deposit addresses receive inbound funds, not issue withdrawals |
+| Hot wallet | +4.0% | +4.0% | Active exchange operational / withdrawal wallet |
+| Cold wallet | +2.5% | +0.0% | Cold storage does not issue retail user withdrawals |
+| Unknown | +0.0% | +0.0% | Unknown type |
 
 **Code:**
 ```python
-def _calculate_address_type_bonus(self, address_type: str) -> float:
-    type_bonuses = {
-        "deposit": 0.1,       # +10% before scaling to +5%
-        "hot_wallet": 0.08,   # +8% before scaling to +4%
-        "cold_wallet": 0.05,  # +5% before scaling to +2.5%
-        "unknown": 0.0
-    }
-    return type_bonuses.get(address_type, 0.0)
+def _calculate_address_type_bonus(
+    self,
+    address_type: str,
+    direction: str = "outgoing",
+) -> float:
+    if direction == "incoming":
+        incoming_bonuses = {
+            "hot_wallet": 4.0,
+            "cold_wallet": 0.0,
+            "deposit": 0.0,
+            "unknown": 0.0,
+        }
+        return incoming_bonuses.get(address_type, 0.0)
 
-# Applied as: confidence = min(100.0, confidence + address_type_bonus * 5)
+    outgoing_bonuses = {
+        "deposit": 5.0,       # Known deposit address (+5%)
+        "hot_wallet": 4.0,    # Exchange hot wallet (+4%)
+        "cold_wallet": 2.5,   # Exchange cold storage (+2.5%)
+        "unknown": 0.0,
+    }
+    return outgoing_bonuses.get(address_type, 0.0)
+
+# Applied as: confidence = min(100.0, confidence + address_type_bonus)
 ```
 
 #### 6. Wallet Age Factor (Optional)
@@ -219,6 +232,7 @@ def _calculate_wallet_age_factor(self, age_days: int) -> float:
 ```python
 # Inputs
 hops = 2
+direction = "outgoing"
 cluster_confidence = 95.0  # Verified Binance cluster
 transaction_amount = 2.5   # BTC
 last_verified = 15 days ago
@@ -231,15 +245,15 @@ cluster_quality = 0.95            # 95% cluster confidence
 amount_factor = 0.98              # 1-10 BTC range
 time_factor = 1.0                 # < 30 days
 age_factor = 0.99                 # 180+ days
-address_type_bonus = 0.1          # Deposit address
+address_type_bonus = 5.0          # Outgoing deposit address (+5.0%)
 
 # Formula
 confidence = 75.0 × 0.95 × 0.98 × 1.0 × 0.99
-confidence = 69.18
+confidence = 69.13
 
 # Add address type bonus
-confidence = 69.18 + (0.1 × 5)
-confidence = 69.68%
+confidence = 69.13 + 5.0
+confidence = 74.13%
 
 # Result
 Level: "MEDIUM" (60-74% range)

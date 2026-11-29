@@ -86,12 +86,21 @@ class ConfidenceScorer:
             "description": self._get_recency_description(vasp_match.last_verified)
         }
 
-        # Address type bonus
-        address_type_bonus = self._calculate_address_type_bonus(vasp_match.address_type)
+        # Address type bonus (percentage points on 0-100 scale, direction-aware)
+        direction = path.direction if path else "outgoing"
+        address_type_bonus = self._calculate_address_type_bonus(
+            vasp_match.address_type,
+            direction=direction,
+        )
         factors["address_type"] = {
-            "score": address_type_bonus * 100,
+            "score": address_type_bonus,
             "type": vasp_match.address_type,
-            "description": f"Known {vasp_match.address_type}"
+            "direction": direction,
+            "description": (
+                f"Known {vasp_match.address_type} ({direction} path)"
+                if address_type_bonus > 0
+                else f"Known {vasp_match.address_type} (no bonus on {direction} path)"
+            ),
         }
 
         # Wallet age factor (if available)
@@ -109,9 +118,9 @@ class ConfidenceScorer:
         confidence = base_confidence * cluster_quality * amount_factor * time_factor * age_factor
         confidence = min(100.0, max(0.0, confidence))
 
-        # Apply address type bonus
+        # Apply address type bonus (already in 0-100 percentage points)
         if address_type_bonus > 0:
-            confidence = min(100.0, confidence + address_type_bonus * 5)
+            confidence = min(100.0, confidence + address_type_bonus)
 
         # Determine confidence level
         confidence_level = self._get_confidence_level(confidence)
@@ -206,21 +215,42 @@ class ConfidenceScorer:
             years = days_since_verified / 365
             return max(0.85, 0.92 - ((years - 1) * 0.01))
 
-    def _calculate_address_type_bonus(self, address_type: str) -> float:
+    def _calculate_address_type_bonus(
+        self,
+        address_type: str,
+        direction: str = "outgoing",
+    ) -> float:
         """
-        Calculate bonus based on address type.
+        Calculate additive bonus (in percentage points on a 0-100 scale)
+        based on VASP address type and transfer direction.
+
+        - Outgoing / direct match:
+            deposit: +5.0, hot_wallet: +4.0, cold_wallet: +2.5
+        - Incoming (exchange funding / withdrawal into target):
+            hot_wallet: +4.0 (standard exchange payout wallet)
+            cold_wallet: +0.0 (cold storage does not issue retail withdrawals)
+            deposit: +0.0 (deposit addresses receive funds, not issue payouts)
 
         Returns:
-            Bonus multiplier (0.0 - 0.1)
+            Additive bonus in percentage points (0.0 - 5.0)
         """
-        type_bonuses = {
-            "deposit": 0.1,       # Known deposit address
-            "hot_wallet": 0.08,   # Hot wallet
-            "cold_wallet": 0.05,  # Cold wallet
-            "unknown": 0.0
+        if direction == "incoming":
+            incoming_bonuses = {
+                "hot_wallet": 4.0,
+                "cold_wallet": 0.0,
+                "deposit": 0.0,
+                "unknown": 0.0,
+            }
+            return incoming_bonuses.get(address_type, 0.0)
+
+        outgoing_bonuses = {
+            "deposit": 5.0,       # Known deposit address (+5%)
+            "hot_wallet": 4.0,    # Exchange hot wallet (+4%)
+            "cold_wallet": 2.5,   # Exchange cold storage (+2.5%)
+            "unknown": 0.0,
         }
 
-        return type_bonuses.get(address_type, 0.0)
+        return outgoing_bonuses.get(address_type, 0.0)
 
     def _calculate_wallet_age_factor(self, age_days: int) -> float:
         """

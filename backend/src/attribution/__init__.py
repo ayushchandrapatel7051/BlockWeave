@@ -465,6 +465,9 @@ class AttributionService:
     ) -> Dict[str, Any]:
         """Build formatted result dictionary."""
 
+        vasp_addr = attribution.path.destination_address if attribution.path else wallet_address
+        direction = attribution.path.direction if attribution.path else "outgoing"
+
         result = {
             "status": "success",
             "wallet_address": wallet_address,
@@ -473,12 +476,13 @@ class AttributionService:
             "attribution": {
                 "vasp_name": attribution.vasp_match.vasp_name if attribution.vasp_match else None,
                 "vasp_type": attribution.vasp_match.vasp_type if attribution.vasp_match else None,
+                "vasp_address": vasp_addr,
                 "confidence_score": round(attribution.confidence_score, 2),
                 "confidence_level": attribution.confidence_level,
                 "hops": attribution.path.hops if attribution.path else 0,
-                "direction": attribution.path.direction if attribution.path else "outgoing",
+                "direction": direction,
                 "path": attribution.path.path if attribution.path else [wallet_address],
-                "deposit_address": attribution.path.destination_address if attribution.path else wallet_address,
+                "deposit_address": vasp_addr,  # Deprecated alias for vasp_address
                 "total_value_traced": round(attribution.path.total_value, 8) if attribution.path else 0.0,
             },
             "graph": graph or {

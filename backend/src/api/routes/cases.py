@@ -105,6 +105,7 @@ def _analysis_summary(analysis: Analysis) -> dict:
         "vasp_type": analysis.vasp_type,
         "confidence_score": float(analysis.confidence_score) if analysis.confidence_score is not None else None,
         "hops": analysis.hops,
+        "vasp_address": analysis.deposit_address,
         "deposit_address": analysis.deposit_address,
         "transaction_path": analysis.transaction_path,
         "risk_score": analysis.risk_score,

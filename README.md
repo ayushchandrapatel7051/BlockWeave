@@ -336,19 +336,28 @@ Algorithm:
    - Follow transaction chain to known VASP deposit addresses
    - Track path and hop distance
    
-3. Confidence Scoring:
+3. Confidence Scoring (multiplicative base + direction-aware address-type bonus, capped at 100%):
+   confidence = base_hop * (cluster_confidence / 100) * amount_factor * time_recency * wallet_age + address_type_bonus
+
+   Base confidence by hop distance:
    - Hop 0 (direct): 100%
    - Hop 1: 90%
    - Hop 2: 75%
    - Hop 3: 60%
-   - Hop 4+: Decreasing by 10% per hop
-   
-4. Cluster Quality Factor:
-   - Verified VASP: +0%
-   - Community sourced: -10%
-   - Low activity: -15%
-   
-5. Return best match with highest confidence score
+   - Hop 4: 45%
+   - Hop 5: 35% (decreases 5% per additional hop, floor 20%)
+
+   Multipliers:
+   - Cluster quality: cluster_confidence / 100 (e.g. 0.90–0.95 for verified public labels)
+   - Amount significance: 1.0 (≥10 ETH), 0.98 (≥1 ETH), 0.95 (≥0.1 ETH), 0.92 (<0.1 ETH)
+   - Verification recency: 1.0 (≤30d), 0.98 (≤90d), 0.95 (≤180d or unverified), 0.92 (≤365d), min 0.85
+   - Wallet age (when known): 1.0 (≥365d) down to 0.95 (<30d)
+
+   Direction-aware address-type bonus (percentage points on 0–100 scale):
+   - Outgoing / direct match: deposit +5.0%, hot_wallet +4.0%, cold_wallet +2.5%
+   - Incoming (funding source / withdrawal): hot_wallet +4.0%, cold_wallet +0.0%, deposit +0.0%
+
+4. Return best match with highest confidence score (preferring fewer hops on ties)
 ```
 
 ### 2. Risk Scoring System

@@ -206,7 +206,7 @@ async def run_analysis_task(
             analysis.confidence_score = attribution.get("confidence_score")
             analysis.hops = attribution.get("hops")
             analysis.transaction_path = attribution.get("path")
-            analysis.deposit_address = attribution.get("deposit_address")
+            analysis.deposit_address = attribution.get("vasp_address") or attribution.get("deposit_address")
             analysis.graph_data = result.get("graph")
             analysis.wallet_balance = wallet_info.get("balance")
             analysis.tx_count = wallet_info.get("tx_count")
@@ -391,12 +391,18 @@ async def get_analysis_result(
             "attribution": {
                 "vasp_name": analysis.vasp_name,
                 "vasp_type": analysis.vasp_type,
+                "vasp_address": analysis.deposit_address,
                 "confidence_score": float(analysis.confidence_score) if analysis.confidence_score else 0.0,
-                "confidence_level": "high" if (analysis.confidence_score or 0) >= 75 else "medium",
+                "confidence_level": (
+                    "very_high" if (analysis.confidence_score or 0) >= 90
+                    else "high" if (analysis.confidence_score or 0) >= 75
+                    else "medium" if (analysis.confidence_score or 0) >= 60
+                    else "low"
+                ),
                 "hops": analysis.hops or 0,
                 "direction": (graph or {}).get("attribution_direction") or "outgoing",
                 "path": analysis.transaction_path or [analysis.wallet_address],
-                "deposit_address": analysis.deposit_address,
+                "deposit_address": analysis.deposit_address,  # Deprecated alias for vasp_address
                 "total_value_traced": float((graph or {}).get("total_value_traced") or 0.0),
             } if analysis.vasp_name else None,
             "risk_assessment": _risk_assessment_block(analysis),

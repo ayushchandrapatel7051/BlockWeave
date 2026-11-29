@@ -63,7 +63,8 @@ interface AnalysisResult {
   attribution?: {
     vasp_name: string; vasp_type: string; confidence_score: number;
     confidence_level: string; hops: number; path: string[];
-    deposit_address: string; total_value_traced: number;
+    vasp_address?: string; deposit_address: string; direction?: string;
+    total_value_traced: number;
   } | null;
   risk_assessment?: {
     risk_score: number; risk_level: string;
@@ -128,9 +129,18 @@ function positionInLayer(index: number, layerCount: number): { row: number; subC
   return { row, subColumn, subColumnCount };
 }
 
+interface BuiltGraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  inWindowEdgeCount: number;
+  inWindowNodeCount: number;
+  attributionOutsideWindow: boolean;
+  attributionDate: string | null;
+}
+
 // Build the graph from the backend's full transaction graph
 // (nodes/edges traced from the blockchain), not just the attribution path.
-function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEFRAME): { nodes: GraphNode[]; edges: GraphEdge[] } {
+function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEFRAME): BuiltGraph {
   const backendGraph = result.graph;
   const backendNodes = backendGraph?.nodes ?? [];
   // Pre-compute the set of addresses that lie on the attribution path so we
@@ -166,6 +176,25 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
       && backendIds.has(edge.target)
       && (edge.on_attribution_path === true || withinTimeframe(edge))
     );
+    const inWindowEdges = filteredEdges.filter(withinTimeframe);
+    const inWindowNodeIds = new Set<string>();
+    if (rootNodeId) inWindowNodeIds.add(rootNodeId);
+    for (const edge of inWindowEdges) {
+      inWindowNodeIds.add(edge.source);
+      inWindowNodeIds.add(edge.target);
+    }
+    const attrEdges = filteredEdges.filter(e => e.on_attribution_path === true);
+    const attributionOutsideWindow = attrEdges.length > 0 && attrEdges.every(e => !withinTimeframe(e));
+    let attributionDate: string | null = null;
+    if (attrEdges.length > 0) {
+      const ts = attrEdges.map(e => e.timestamp).find((t): t is string => Boolean(t));
+      if (ts) {
+        const parsed = Date.parse(ts);
+        if (!Number.isNaN(parsed)) {
+          attributionDate = new Date(parsed).toISOString().slice(0, 10);
+        }
+      }
+    }
     const referenced = new Set<string>();
     for (const edge of filteredEdges) { referenced.add(edge.source); referenced.add(edge.target); }
     const visibleBackend = backendNodes.filter(n => referenced.has(n.id) || n.id === rootNodeId);
@@ -243,15 +272,26 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
       });
     }
 
-    const edges: GraphEdge[] = filteredEdges.map(edge => ({
-      id: edge.id,
-      source: edge.source,
-      target: edge.target,
-      color: edge.on_attribution_path ? '#57c78a' : edge.source === result.wallet_address?.toLowerCase() ? '#f5a524' : '#4e5966',
-      onPath: edge.on_attribution_path === true,
-    }));
+    const edges: GraphEdge[] = filteredEdges.map(edge => {
+      const outsideWindow = !withinTimeframe(edge);
+      return {
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        color: edge.on_attribution_path ? '#57c78a' : edge.source === result.wallet_address?.toLowerCase() ? '#f5a524' : '#4e5966',
+        onPath: edge.on_attribution_path === true,
+        outsideWindow,
+      };
+    });
 
-    return { nodes, edges };
+    return {
+      nodes,
+      edges,
+      inWindowEdgeCount: inWindowEdges.length,
+      inWindowNodeCount: inWindowNodeIds.size,
+      attributionOutsideWindow,
+      attributionDate,
+    };
   }
 
   // Fallback for analyses stored before the full graph was persisted:
@@ -281,7 +321,14 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
     if (i > 0) edges.push({ id: `e${i}`, source: `n${i - 1}`, target: id, color: isVasp ? '#57c78a' : i === 1 ? '#f5a524' : '#7a8794', onPath: true });
   });
 
-  return { nodes, edges };
+  return {
+    nodes,
+    edges,
+    inWindowEdgeCount: edges.length,
+    inWindowNodeCount: nodes.length,
+    attributionOutsideWindow: false,
+    attributionDate: null,
+  };
 }
 
 function TracingView({ wallet, chain }: { wallet: string; chain: string }) {
@@ -427,12 +474,13 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
                 </span>
                 {phase === 'ready' && graph && (
                   <span className="mono" style={{ color: 'var(--ink-3)', textTransform: 'none', letterSpacing: 0 }}>
-                    · {graph.nodes.length} nodes · {graph.edges.length} txs
+                    · {graph.inWindowNodeCount} nodes · {graph.inWindowEdgeCount} txs
                   </span>
                 )}
                 {vaspName && (
-                  <span className="mono" style={{ color: 'var(--good)', textTransform: 'none', letterSpacing: 0 }}>
-                    → {vaspName} · {result!.attribution!.hops} hop{result!.attribution!.hops === 1 ? '' : 's'} · {Math.round(result!.attribution!.confidence_score)}%
+                  <span className="mono" style={{ color: graph?.attributionOutsideWindow ? 'var(--warn)' : 'var(--good)', textTransform: 'none', letterSpacing: 0 }}>
+                    {result!.attribution!.direction === 'incoming' ? '←' : '→'} {vaspName} · {result!.attribution!.hops} hop{result!.attribution!.hops === 1 ? '' : 's'} · {Math.round(result!.attribution!.confidence_score)}%
+                    {graph?.attributionOutsideWindow ? ` (outside ${TIMEFRAMES.find(t => t.key === timeframe)?.label ?? timeframe} window)` : ''}
                   </span>
                 )}
               </span>
@@ -502,6 +550,9 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
             vaspFound={Boolean(vaspName)}
             onCreateCase={() => setCreateCaseOpen(true)}
             caseSaved={Boolean(savedCase)}
+            attributionOutsideWindow={Boolean(graph?.attributionOutsideWindow)}
+            attributionDate={graph?.attributionDate ?? null}
+            timeframeLabel={TIMEFRAMES.find(t => t.key === timeframe)?.label ?? timeframe}
           />
         </section>
       </main>

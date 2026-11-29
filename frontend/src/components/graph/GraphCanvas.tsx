@@ -17,7 +17,7 @@ export interface GraphNodeData {
   onPath?: boolean;
 }
 export interface GraphNode { id: string; position: { x: number; y: number }; data: GraphNodeData; }
-export interface GraphEdge { id: string; source: string; target: string; color?: string; onPath?: boolean; }
+export interface GraphEdge { id: string; source: string; target: string; color?: string; onPath?: boolean; outsideWindow?: boolean; }
 export type GraphLayout = 'force' | 'radial';
 
 // Intro animation timing — formation then path-focus
@@ -414,7 +414,7 @@ function radialPositions(nodes: GraphNode[], edges: GraphEdge[]) {
 }
 
 interface NodeEntry { node: GraphNode; type: string; width: number; base: THREE.Vector3; seed: number; shape: THREE.Sprite; label: THREE.Sprite; labelOffsetY: number; pulse?: THREE.Sprite; active: boolean; onPath: boolean; appearOrder: number; }
-interface EdgeEntry { material: THREE.LineBasicMaterial; source: string; target: string; baseColor: THREE.Color; onPath: boolean; appearOrder: number; }
+interface EdgeEntry { material: THREE.LineBasicMaterial | THREE.LineDashedMaterial; source: string; target: string; baseColor: THREE.Color; onPath: boolean; outsideWindow: boolean; appearOrder: number; }
 
 export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels = true, onNodeClick }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -612,14 +612,18 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
       const control = mid.add(normal);
       const curve = new THREE.QuadraticBezierCurve3(a, control, b);
       const geometry = track(new THREE.BufferGeometry().setFromPoints(curve.getPoints(40)));
-      const baseColor = new THREE.Color(edge.color || '#4e5966');
-      const material = track(new THREE.LineBasicMaterial({ color: baseColor, transparent: true, opacity: 0 }));
+      const outsideWindow = edge.outsideWindow === true;
+      const baseColor = new THREE.Color(outsideWindow ? '#7a8794' : (edge.color || '#4e5966'));
+      const material = outsideWindow
+        ? track(new THREE.LineDashedMaterial({ color: baseColor, dashSize: 0.25, gapSize: 0.18, transparent: true, opacity: 0 }))
+        : track(new THREE.LineBasicMaterial({ color: baseColor, transparent: true, opacity: 0 }));
       const line = new THREE.Line(geometry, material);
+      if (outsideWindow) line.computeLineDistances();
       scene.add(line);
       const onPath = edge.onPath ?? edge.color === '#57c78a';
       const sOrder = appearOrder.get(edge.source) ?? 1;
       const tOrder = appearOrder.get(edge.target) ?? 1;
-      edgeEntries.push({ material, source: edge.source, target: edge.target, baseColor, onPath, appearOrder: Math.max(sOrder, tOrder) });
+      edgeEntries.push({ material, source: edge.source, target: edge.target, baseColor, onPath, outsideWindow, appearOrder: Math.max(sOrder, tOrder) });
     }
 
     const raycaster = new THREE.Raycaster();
