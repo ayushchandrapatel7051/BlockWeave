@@ -99,7 +99,14 @@ def test_build_result_emits_vasp_address_direction_and_deposit_alias():
         path=_make_path("incoming", 1.0569),
         transaction_amount=1.0569,
     )
-    wallet_info = WalletInfo(address=RONIN_EXPLOITER, chain="ethereum", balance=101.80892499, tx_count=734)
+    wallet_info = WalletInfo(
+        address=RONIN_EXPLOITER,
+        chain="ethereum",
+        balance=101.80892499,
+        tx_count=734,
+        first_seen=None,
+        last_active=None,
+    )
     res = svc._build_result(
         wallet_address=RONIN_EXPLOITER,
         chain="ethereum",
@@ -111,3 +118,41 @@ def test_build_result_emits_vasp_address_direction_and_deposit_alias():
     assert a["vasp_address"] == BINANCE_20
     assert a["deposit_address"] == BINANCE_20  # deprecated alias preserved
     assert a["direction"] == "incoming"
+
+
+def test_hop0_attribution_with_deposit_bonus_never_exceeds_100():
+    scorer = ConfidenceScorer()
+    deposit_match = _make_match(address_type="deposit", confidence=100.0, days_ago=1)
+
+    # Direct match (path=None -> base 100.0 + deposit bonus +5.0 -> clamped to 100.0)
+    direct_result = scorer.calculate_confidence(
+        vasp_match=deposit_match,
+        path=None,
+        transaction_amount=50.0,
+        wallet_age_days=400,
+    )
+    assert direct_result.confidence_score == 100.0
+    assert direct_result.confidence_score <= 100.0
+    assert direct_result.confidence_level == "very_high"
+    assert direct_result.factors["address_type"]["score"] == 5.0
+
+    # Explicit 0-hop path -> same 100.0 clamp
+    hop0_path = TransactionPath(
+        source_address=BINANCE_20,
+        destination_address=BINANCE_20,
+        hops=0,
+        path=[BINANCE_20],
+        transactions=[],
+        total_value=50.0,
+        last_transaction_time=datetime.utcnow(),
+        direction="outgoing",
+    )
+    hop0_result = scorer.calculate_confidence(
+        vasp_match=deposit_match,
+        path=hop0_path,
+        transaction_amount=50.0,
+        wallet_age_days=400,
+    )
+    assert hop0_result.confidence_score == 100.0
+    assert hop0_result.confidence_score <= 100.0
+    assert hop0_result.confidence_level == "very_high"

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, CircleCheck, Download, Network, TriangleAlert, RotateCw, Activity } from 'lucide-react';
-import type { GraphNode, GraphEdge, GraphLayout, GraphNodeData } from '@/components/graph/GraphCanvas';
+import type { GraphNode, GraphEdge, GraphLayout, GraphNodeData, PathMeta } from '@/components/graph/GraphCanvas';
 import RightPanel from '@/components/panels/RightPanel';
 import apiClient, { type CaseRecord } from '@/lib/api';
 import dynamic from 'next/dynamic';
@@ -73,6 +73,7 @@ interface AnalysisResult {
     supervised_risk_probability?: number | null;
     supervised_model_available?: boolean;
     supervised_probability_reliable?: boolean;
+    ml_in_training_set?: boolean;
     known_risk_match?: boolean;
     known_risk_evidence?: {
       matched?: boolean;
@@ -272,15 +273,80 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
       });
     }
 
-    const edges: GraphEdge[] = filteredEdges.map(edge => {
-      const outsideWindow = !withinTimeframe(edge);
+    // Aggregate edges by directed (source, target) pair so multi-tx pairs render
+    // as a single value-scaled edge instead of stacked duplicates.
+    const rootLower = (result.wallet_address ?? '').toLowerCase();
+    const defaultAsset = result.chain === 'bitcoin' ? 'BTC' : 'ETH';
+    const nodeFlowTotals = new Map<string, number>();
+    interface AggEdge {
+      source: string;
+      target: string;
+      txCount: number;
+      inWindowTxCount: number;
+      totalValue: number;
+      asset: string;
+      onPath: boolean;
+      allOutsideWindow: boolean;
+    }
+    const edgeGroups = new Map<string, AggEdge>();
+    for (const edge of filteredEdges) {
+      const key = `${edge.source}->${edge.target}`;
+      const inWin = withinTimeframe(edge);
+      const val = typeof edge.value === 'number' && Number.isFinite(edge.value) ? edge.value : 0;
+      nodeFlowTotals.set(edge.source, (nodeFlowTotals.get(edge.source) ?? 0) + val);
+      nodeFlowTotals.set(edge.target, (nodeFlowTotals.get(edge.target) ?? 0) + val);
+      const existing = edgeGroups.get(key);
+      if (existing) {
+        existing.txCount += 1;
+        if (inWin) existing.inWindowTxCount += 1;
+        existing.totalValue += val;
+        if (edge.on_attribution_path === true) existing.onPath = true;
+        if (inWin) existing.allOutsideWindow = false;
+      } else {
+        edgeGroups.set(key, {
+          source: edge.source,
+          target: edge.target,
+          txCount: 1,
+          inWindowTxCount: inWin ? 1 : 0,
+          totalValue: val,
+          asset: edge.asset || defaultAsset,
+          onPath: edge.on_attribution_path === true,
+          allOutsideWindow: !inWin,
+        });
+      }
+    }
+
+    // Stamp totalFlow onto each node so GraphCanvas can size/sort wallets by volume
+    for (const n of nodes) {
+      n.data.totalFlow = Number((nodeFlowTotals.get(n.id) ?? 0).toFixed(6));
+    }
+
+    const edges: GraphEdge[] = Array.from(edgeGroups.values()).map(g => {
+      const direction: GraphEdge['direction'] = g.source === rootLower
+        ? 'outgoing'
+        : g.target === rootLower
+          ? 'incoming'
+          : 'peer';
+      const hasReverse = edgeGroups.has(`${g.target}->${g.source}`);
+      const color = g.onPath
+        ? '#22d38a'
+        : direction === 'outgoing'
+          ? '#f5a524'
+          : direction === 'incoming'
+            ? '#5b8def'
+            : '#64748b';
       return {
-        id: edge.id,
-        source: edge.source,
-        target: edge.target,
-        color: edge.on_attribution_path ? '#57c78a' : edge.source === result.wallet_address?.toLowerCase() ? '#f5a524' : '#4e5966',
-        onPath: edge.on_attribution_path === true,
-        outsideWindow,
+        id: `${g.source}->${g.target}`,
+        source: g.source,
+        target: g.target,
+        color,
+        onPath: g.onPath,
+        outsideWindow: g.allOutsideWindow,
+        txCount: g.txCount,
+        totalValue: Number(g.totalValue.toFixed(6)),
+        asset: g.asset,
+        direction,
+        hasReverse,
       };
     });
 
@@ -383,7 +449,8 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
   })();
   const [id, setId] = useState('loading');
   const [selected, setSelected] = useState<GraphNode | null>(null);
-  const [layout, setLayout] = useState<GraphLayout>('force');
+  const [layout, setLayout] = useState<GraphLayout>('radial');
+  const [hubFilter, setHubFilter] = useState<'key' | 'all'>('key');
   const [showLabels, setShowLabels] = useState(true);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [phase, setPhase] = useState<'loading' | 'processing' | 'ready' | 'failed'>('loading');
@@ -455,6 +522,68 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
     () => (result && phase === 'ready' ? buildGraph(result, timeframe) : null),
     [result, phase, timeframe]
   );
+
+  // B7: Hub view filter — when nodes > 100, default to Key entities
+  // (target + all threats + all VASPs + top 25 flows by value).
+  const isHub = Boolean(graph && graph.nodes.length > 100);
+  const displayGraph = useMemo(() => {
+    if (!graph) return null;
+    if (!isHub || hubFilter === 'all') {
+      return {
+        nodes: graph.nodes,
+        edges: graph.edges,
+        shownCount: graph.inWindowNodeCount,
+        totalCount: graph.inWindowNodeCount,
+        filtered: false,
+      };
+    }
+
+    const keepIds = new Set<string>();
+    for (const n of graph.nodes) {
+      const t = n.data?.type;
+      if (t === 'suspect' || t === 'sanctioned' || t === 'mixer' || t === 'vasp' || n.data?.onPath) {
+        keepIds.add(n.id);
+      }
+    }
+    // Add the top 25 normal-wallet flows by total volume (distinct from already-included key entities)
+    const topNormalWallets = graph.nodes
+      .filter(n => !keepIds.has(n.id))
+      .sort((a, b) => (b.data?.totalFlow ?? 0) - (a.data?.totalFlow ?? 0))
+      .slice(0, 25);
+    for (const n of topNormalWallets) {
+      keepIds.add(n.id);
+    }
+
+    const filteredNodes = graph.nodes.filter(n => keepIds.has(n.id));
+    const filteredEdges = graph.edges.filter(e => keepIds.has(e.source) && keepIds.has(e.target));
+    return {
+      nodes: filteredNodes,
+      edges: filteredEdges,
+      shownCount: filteredNodes.length,
+      totalCount: graph.nodes.length,
+      filtered: true,
+    };
+  }, [graph, isHub, hubFilter]);
+
+  const pathMeta: PathMeta | null = useMemo(() => {
+    if (!result?.attribution || !graph) return null;
+    const tfLabel = TIMEFRAMES.find(t => t.key === timeframe)?.label ?? timeframe;
+    const rawDir = result.attribution.direction === 'incoming' ? 'incoming' : 'outgoing';
+    return {
+      pathOrder: result.attribution.path ?? [],
+      vaspName: result.attribution.vasp_name,
+      vaspType: result.attribution.vasp_type,
+      vaspAddress: result.attribution.vasp_address || result.attribution.deposit_address,
+      direction: rawDir,
+      hops: result.attribution.hops,
+      totalValue: result.attribution.total_value_traced,
+      asset: result.chain === 'bitcoin' ? 'BTC' : 'ETH',
+      date: graph.attributionDate,
+      outsideWindow: graph.attributionOutsideWindow,
+      timeframeLabel: tfLabel,
+    };
+  }, [result, graph, timeframe]);
+
   const vaspName = phase === 'ready' ? result?.attribution?.vasp_name : undefined;
   const displayWallet = result?.wallet_address ?? id;
 
@@ -472,9 +601,11 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
                 <span className="mono" style={{ color: 'var(--ink-3)', textTransform: 'none', letterSpacing: 0 }}>
                   {result ? trunc(displayWallet) : '—'}
                 </span>
-                {phase === 'ready' && graph && (
-                  <span className="mono" style={{ color: 'var(--ink-3)', textTransform: 'none', letterSpacing: 0 }}>
-                    · {graph.inWindowNodeCount} nodes · {graph.inWindowEdgeCount} txs
+                {phase === 'ready' && graph && displayGraph && (
+                  <span className="mono" data-testid="header-node-count" style={{ color: 'var(--ink-3)', textTransform: 'none', letterSpacing: 0 }}>
+                    {displayGraph.filtered
+                      ? `· ${displayGraph.shownCount} of ${displayGraph.totalCount} nodes shown`
+                      : `· ${graph.inWindowNodeCount} nodes · ${graph.inWindowEdgeCount} txs`}
                   </span>
                 )}
                 {vaspName && (
@@ -486,6 +617,42 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
               </span>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {phase === 'ready' && isHub && (
+                  <div
+                    role="group"
+                    aria-label="Node visibility filter"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 2,
+                      padding: 2,
+                      border: '1px solid var(--line-strong)',
+                      borderRadius: 4,
+                      background: 'var(--bg-2)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      data-testid="btn-key-entities"
+                      onClick={() => setHubFilter('key')}
+                      className={`mini-button ${hubFilter === 'key' ? 'active' : ''}`}
+                      style={{ height: 22, padding: '0 8px', fontSize: 10 }}
+                      title="Show target, threats, VASPs, and top 25 flows"
+                    >
+                      Key entities
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="btn-all-entities"
+                      onClick={() => setHubFilter('all')}
+                      className={`mini-button ${hubFilter === 'all' ? 'active' : ''}`}
+                      style={{ height: 22, padding: '0 8px', fontSize: 10 }}
+                      title="Show all traced nodes"
+                    >
+                      All
+                    </button>
+                  </div>
+                )}
                 {phase === 'ready' && (
                   <div
                     role="group"
@@ -504,6 +671,7 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
                       <button
                         key={tf.key}
                         type="button"
+                        data-testid={`tf-${tf.key}`}
                         onClick={() => setTimeframe(tf.key)}
                         className={`mini-button ${timeframe === tf.key ? 'active' : ''}`}
                         title={tf.key === 'all' ? 'All transactions' : `Last ${tf.label}`}
@@ -514,9 +682,9 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
                     ))}
                   </div>
                 )}
-                <button className={`mini-button ${layout === 'force' ? 'active' : ''}`} onClick={() => setLayout('force')}>Force</button>
-                <button className={`mini-button ${layout === 'radial' ? 'active' : ''}`} onClick={() => setLayout('radial')}>Radial</button>
-                <button className={`mini-button ${showLabels ? 'active' : ''}`} onClick={() => setShowLabels(value => !value)}>Labels</button>
+                <button data-testid="btn-force" className={`mini-button ${layout === 'force' ? 'active' : ''}`} onClick={() => setLayout('force')}>Force</button>
+                <button data-testid="btn-radial" className={`mini-button ${layout === 'radial' ? 'active' : ''}`} onClick={() => setLayout('radial')}>Radial</button>
+                <button data-testid="btn-labels" className={`mini-button ${showLabels ? 'active' : ''}`} onClick={() => setShowLabels(value => !value)}>Labels</button>
                 <button className="mini-button" aria-label="Export"><Download size={11}/></button>
               </div>
             </div>
@@ -534,9 +702,9 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
                   </div>
                 </div>
               )}
-              {phase === 'ready' && graph && (
-                graph.nodes.length > 0
-                  ? <GraphCanvas nodes={graph.nodes} edges={graph.edges} layout={layout} showLabels={showLabels} onNodeClick={setSelected}/>
+              {phase === 'ready' && graph && displayGraph && (
+                displayGraph.nodes.length > 0
+                  ? <GraphCanvas nodes={displayGraph.nodes} edges={displayGraph.edges} layout={layout} showLabels={showLabels} pathMeta={pathMeta} onNodeClick={setSelected}/>
                   : <div className="empty-state"><Network size={30} color="var(--ink-3)"/><span>No graph data available for this analysis.</span></div>
               )}
             </div>

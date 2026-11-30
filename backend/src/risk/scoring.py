@@ -4,6 +4,8 @@ Evaluates risk based on sanctioned lists, behavioral patterns, and associations.
 """
 from typing import Dict, List, Optional, Any, Set
 from datetime import datetime
+import json
+from pathlib import Path
 from sqlalchemy.orm import Session
 
 from src.models import SanctionedAddress
@@ -22,6 +24,45 @@ from src.risk.model_card import build_model_card
 from src.risk.supervised import SupervisedRiskModel
 from src.utils.config import settings
 from src.utils.logger import logger
+
+
+_TRAINING_ADDRESS_CACHE: Optional[frozenset] = None
+_TRAINING_DATASET_PATH = (
+    Path(__file__).resolve().parents[2] / "data" / "risk_training_dataset_eth_v4.json"
+)
+
+
+def get_ml_training_addresses(dataset_path: Optional[Path] = None) -> frozenset:
+    """Return lowercase wallet addresses present in the supervised training dataset.
+
+    Used to flag in-sample predictions (`ml_in_training_set: True`) so a model
+    prediction on one of its own training examples is never presented as
+    independent evidence.
+    """
+    global _TRAINING_ADDRESS_CACHE
+    if dataset_path is None and _TRAINING_ADDRESS_CACHE is not None:
+        return _TRAINING_ADDRESS_CACHE
+
+    path = dataset_path or _TRAINING_DATASET_PATH
+    addresses: Set[str] = set()
+    try:
+        if path.exists():
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            samples = raw.get("samples", raw) if isinstance(raw, dict) else raw
+            if isinstance(samples, list):
+                for item in samples:
+                    if not isinstance(item, dict):
+                        continue
+                    addr = item.get("wallet_address") or item.get("address")
+                    if isinstance(addr, str) and addr.strip():
+                        addresses.add(addr.strip().lower())
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning(f"Could not load ML training address registry from {path}: {exc}")
+
+    frozen = frozenset(addresses)
+    if dataset_path is None:
+        _TRAINING_ADDRESS_CACHE = frozen
+    return frozen
 
 
 class RiskScorer:
@@ -109,6 +150,7 @@ class RiskScorer:
         graph_features: Optional[GraphFeatures] = None,
         hop_map: Optional[Dict[str, int]] = None,
         wallet_balance: Optional[float] = None,
+        hop2_exposure: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Calculate comprehensive risk score for a wallet.
@@ -181,14 +223,25 @@ class RiskScorer:
                 risk_factors.append(connection_result)
                 severity_weights.append(connection_result["score"])
 
+        # 5. Bounded hop-2 exposure (separate scan of top-N outgoing counterparties)
+        if hop2_exposure and not is_verified_vasp:
+            hop2_factors = self._score_hop2_exposure(hop2_exposure)
+            for factor in hop2_factors:
+                risk_score += factor["score"]
+                risk_factors.append(factor)
+                severity_weights.append(factor["score"])
+
         # --- Known-risk intelligence (structured, deterministic) -----------
         sanction_evidence = self.intelligence.check_address(wallet_address, chain)
         known_risk_match = sanction_evidence.matched
         known_risk_evidence = sanction_evidence.to_dict()
 
         # Deterministic risk accumulated from rule-based heuristics + sanctions.
-        # This is authoritative; the behavioral model only supplements it.
-        deterministic_score = int(min(100, max(0, risk_score)))
+        # Capped to [0, 100] before the ML blend so adaptive_factor and
+        # fused_score match pre-Phase-2 behavior; raw_deterministic_score and
+        # raw_factor_sum are kept separately for display/clipped reporting.
+        raw_deterministic_score = int(max(0, risk_score))
+        deterministic_score = int(min(100, raw_deterministic_score))
 
         # --- Graph features (shape of the wallet's neighbourhood) -----------
         # Computed here when the caller did not supply them, so the feature
@@ -385,9 +438,10 @@ class RiskScorer:
             floored_score = fused_score
         sanctions_floor_adjustment = floored_score - fused_score
 
-        # Clip to the valid range; record whether clipping actually changed it.
+        # Clip to the valid range; record whether clipping actually changed it
+        # (including when raw deterministic factors exceeded 100 pre-blend).
         risk_score = int(min(100, max(0, floored_score)))
-        clipped = risk_score != floored_score
+        clipped = (risk_score != floored_score) or (raw_deterministic_score > 100)
 
         # Determine risk level
         risk_level = self._get_risk_level(risk_score)
@@ -402,6 +456,8 @@ class RiskScorer:
         data_completeness = (
             ml_prediction.data_completeness if ml_prediction is not None else 0.0
         )
+        ml_in_training_set = (wallet_address or "").strip().lower() in get_ml_training_addresses()
+        raw_factor_sum = sum(int(f.get("score") or 0) for f in risk_factors)
 
         logger.info(
             f"Risk score calculated for {wallet_address}: {risk_score} "
@@ -430,6 +486,10 @@ class RiskScorer:
             # Supervised weak-label model output.
             "supervised_risk_probability": round(supervised_probability, 4),
             "supervised_model_available": supervised_model_available,
+            # True when this exact address was part of the supervised training
+            # dataset (`risk_training_dataset_eth_v4.json`), meaning its score
+            # is in-sample and must not be treated as independent evidence.
+            "ml_in_training_set": ml_in_training_set,
             # False when the wallet's history was too thin for the model to
             # say anything meaningful: the probability above is then the
             # model's answer to an empty feature vector, not a risk estimate.
@@ -444,6 +504,8 @@ class RiskScorer:
             "graph_features": (
                 graph_features.to_dict() if graph_features is not None else None
             ),
+            # Bounded hop-2 exposure scan metadata (when executed).
+            "hop2_exposure": hop2_exposure,
             # Fully additive breakdown:
             #   final_score = clip( deterministic_score
             #                       + ml_behavioral_contribution
@@ -463,12 +525,14 @@ class RiskScorer:
                 "ml_anomaly_score": round(ml_anomaly_score, 2),
                 "max_ml_contribution": self.ML_MAX_CONTRIBUTION,
                 # explicit fusion arithmetic
+                "raw_factor_sum": raw_factor_sum,
                 "fused_score": fused_score,  # deterministic + ml (uncapped, pre-floor)
                 "sanctions_floor_adjustment": sanctions_floor_adjustment,
                 "clipped": clipped,
                 "final_score": risk_score,
                 "known_risk_floor_applied": known_risk_match,
                 "ml_model_available": ml_model_available,
+                "ml_in_training_set": ml_in_training_set,
                 # --- model-level transparency ---
                 "supervised_model_available": supervised_model_available,
                 "supervised_risk_probability": round(supervised_probability, 4),
@@ -1250,6 +1314,79 @@ class RiskScorer:
             logger.error(f"Error checking connected addresses: {e}")
 
         return None
+
+    def _score_hop2_exposure(
+        self,
+        hop2_exposure: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """Convert bounded hop-2 exposure hits into risk factors with lower
+        weights than direct 1-hop interactions.
+
+        Weights:
+          * ``mixer_exposure_2hop``: +20 base + 3 per additional dispersal
+            intermediary routing to a mixer (capped at +30; vs hop-1 +40..+65).
+          * ``sanctioned_exposure_2hop``: +15 base + 3 per additional unique
+            hop-2 sanctioned address (capped at +25; vs hop-1 +40..+55).
+        """
+        factors: List[Dict[str, Any]] = []
+
+        mixers = hop2_exposure.get("hop2_mixers") or []
+        if mixers:
+            intermediaries = sorted({m["intermediate_address"] for m in mixers if m.get("intermediate_address")})
+            mixer_labels = list(dict.fromkeys(m["mixer_label"] for m in mixers if m.get("mixer_label")))
+            n_inter = max(1, len(intermediaries))
+            score = min(30, 20 + (n_inter - 1) * 3)
+            total_routed = sum(
+                float(m.get("value_sent_to_intermediate") or 0.0)
+                for m in {m["intermediate_address"]: m for m in mixers if m.get("intermediate_address")}.values()
+            )
+            factors.append({
+                "type": "mixer_exposure_2hop",
+                "label": "Mixer exposure (2-hop)",
+                "score": score,
+                "severity": "high" if score >= 25 else "medium",
+                "description": (
+                    f"2-hop exposure to privacy mixer(s) via {n_inter} outgoing "
+                    f"dispersal address(es) ({total_routed:,.2f} ETH routed): "
+                    + ", ".join(mixer_labels[:5])
+                ),
+                "details": {
+                    "hop": 2,
+                    "intermediate_count": n_inter,
+                    "intermediates": intermediaries[:10],
+                    "mixers": mixer_labels[:10],
+                    "total_eth_to_intermediates": round(total_routed, 4),
+                    "api_calls": hop2_exposure.get("api_calls", 0),
+                    "cache_hits": hop2_exposure.get("cache_hits", 0),
+                },
+            })
+
+        sanctioned = hop2_exposure.get("hop2_sanctioned") or []
+        if sanctioned:
+            unique_sanc = sorted({s["sanctioned_address"] for s in sanctioned if s.get("sanctioned_address")})
+            entities = list(dict.fromkeys(s["entity_name"] for s in sanctioned if s.get("entity_name")))
+            n_sanc = max(1, len(unique_sanc))
+            score = min(25, 15 + (n_sanc - 1) * 3)
+            factors.append({
+                "type": "sanctioned_exposure_2hop",
+                "label": "Sanctioned exposure (2-hop)",
+                "score": score,
+                "severity": "medium",
+                "description": (
+                    f"2-hop exposure to {n_sanc} sanctioned/high-risk address(es): "
+                    + ", ".join(entities[:5])
+                ),
+                "details": {
+                    "hop": 2,
+                    "sanctioned_count": n_sanc,
+                    "entities": entities[:10],
+                    "sanctioned_addresses": unique_sanc[:10],
+                    "api_calls": hop2_exposure.get("api_calls", 0),
+                    "cache_hits": hop2_exposure.get("cache_hits", 0),
+                },
+            })
+
+        return factors
 
     def _get_risk_level(self, score: int) -> str:
         """Determine risk level from score."""

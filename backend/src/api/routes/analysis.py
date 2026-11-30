@@ -67,6 +67,7 @@ def _risk_assessment_block(analysis) -> Optional[dict]:
             "supervised_risk_probability",
             "supervised_model_available",
             "supervised_probability_reliable",
+            "ml_in_training_set",
             "known_risk_match",
             "known_risk_evidence",
             "behavioral_findings",
@@ -74,6 +75,7 @@ def _risk_assessment_block(analysis) -> Optional[dict]:
             "evidence_quality",
             "data_completeness",
             "graph_features",
+            "hop2_exposure",
             "model_card",
             "score_breakdown",
         ):
@@ -152,6 +154,21 @@ async def run_analysis_task(
                     if hop == 1 and addr != wallet_address.lower()
                 ]
 
+                hop2_exposure = None
+                if settings.RISK_HOP2_SCAN_ENABLED and chain == "ethereum" and transactions:
+                    try:
+                        from src.risk.hop2_scanner import Hop2ExposureScanner
+
+                        hop2_scanner = Hop2ExposureScanner(db)
+                        hop2_exposure = await hop2_scanner.scan_wallet_hop2_exposure(
+                            wallet_address=wallet_address,
+                            chain=chain,
+                            transactions=transactions,
+                            hop1_exclude=connected_addresses,
+                        )
+                    except Exception as hop2_err:
+                        logger.warning(f"Hop-2 exposure scan failed for {wallet_address}: {hop2_err}")
+
                 risk_assessment = risk_scorer.calculate_risk_score(
                     wallet_address=wallet_address,
                     chain=chain,
@@ -159,6 +176,7 @@ async def run_analysis_task(
                     connected_addresses=connected_addresses,
                     hop_map=hop_map,
                     wallet_balance=wallet_info.get("balance"),
+                    hop2_exposure=hop2_exposure,
                 )
                 result["risk_assessment"] = risk_assessment
 

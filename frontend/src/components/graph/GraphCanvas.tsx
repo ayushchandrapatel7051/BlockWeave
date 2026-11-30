@@ -1,8 +1,17 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  forceSimulation,
+  forceLink,
+  forceManyBody,
+  forceCollide,
+  forceRadial,
+  type SimulationNodeDatum,
+  type SimulationLinkDatum,
+} from 'd3';
 
 export interface GraphNodeData {
   address?: string;
@@ -15,42 +24,89 @@ export interface GraphNodeData {
   sanctionType?: string;
   isSanctioned?: boolean;
   onPath?: boolean;
+  totalFlow?: number;
+  vaspType?: string;
 }
 export interface GraphNode { id: string; position: { x: number; y: number }; data: GraphNodeData; }
-export interface GraphEdge { id: string; source: string; target: string; color?: string; onPath?: boolean; outsideWindow?: boolean; }
+export interface GraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  color?: string;
+  onPath?: boolean;
+  outsideWindow?: boolean;
+  txCount?: number;
+  totalValue?: number;
+  asset?: string;
+  direction?: 'outgoing' | 'incoming' | 'peer';
+  hasReverse?: boolean;
+}
+export interface PathMeta {
+  pathOrder: string[]; // chronological oldest -> newest
+  vaspName?: string;
+  vaspType?: string;
+  vaspAddress?: string;
+  direction?: 'incoming' | 'outgoing';
+  hops?: number;
+  totalValue?: number;
+  asset?: string;
+  date?: string | null;
+  outsideWindow?: boolean;
+  timeframeLabel?: string;
+}
 export type GraphLayout = 'force' | 'radial';
-
-// Intro animation timing — formation then path-focus
-// FORM_DURATION scales with node count so 20 nodes animate quickly while
-// 1000 nodes still get a noticeable-but-bounded stagger (capped at 2.4s).
-const FOCUS_START = 2.4;     // when the path-focus fade-out begins
-const FOCUS_END = 3.6;       // when non-path nodes have fully faded out
-const NON_PATH_MIN = 0;      // off-path nodes vanish entirely when path-focused
-const NON_PATH_EDGE_MIN = 0;
-
-const easeOutCubic = (x: number) => 1 - Math.pow(1 - x, 3);
-const easeOutBack = (x: number) => {
-  const c1 = 1.70158, c3 = c1 + 1;
-  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
-};
 
 interface Props {
   nodes: GraphNode[];
   edges: GraphEdge[];
   layout?: GraphLayout;
   showLabels?: boolean;
-  onNodeClick?: (node: GraphNode) => void;
+  pathMeta?: PathMeta | null;
+  onNodeClick?: (node: GraphNode | null) => void;
 }
 
 const COLORS: Record<string, string> = {
-  suspect: '#ffaa00', target: '#ffaa00', vasp: '#22d38a',
-  mixer: '#ff4050', sanctioned: '#ef4444', intermediary: '#ffb020', unknown: '#ffb020',
+  suspect: '#f5a524',
+  suspect_sanctioned: '#f5a524',
+  vasp: '#22d38a',
+  mixer: '#ef4444',
+  sanctioned: '#ef4444',
+  intermediary: '#5b6673',
+  unknown: '#5b6673',
 };
-const NODE_WIDTH: Record<string, number> = {
-  suspect: 1.55, target: 1.55, vasp: 1.5, mixer: 1.4, sanctioned: 1.45, intermediary: 1.25, unknown: 1.25,
+
+const EDGE_COLORS = {
+  outgoing: '#f5a524',
+  incoming: '#5b8def',
+  attribution: '#22d38a',
+  quiet: '#64748b',
+  peer: '#8b98a5',
+};
+
+// Base radii relative to normal wallet = 0.80:
+// Threat/Mixer = 1.4x normal (1.12), VASP = 1.6x normal (1.28), Target = largest (1.72).
+const NORMAL_BASE = 0.80;
+const BASE_WIDTH: Record<string, number> = {
+  suspect: 1.72,
+  suspect_sanctioned: 1.76,
+  vasp: NORMAL_BASE * 1.6,       // 1.28
+  mixer: NORMAL_BASE * 1.4,      // 1.12
+  sanctioned: NORMAL_BASE * 1.4, // 1.12
+  intermediary: NORMAL_BASE,     // 0.80
+  unknown: NORMAL_BASE,          // 0.80
 };
 
 function typeOf(node: GraphNode) { return node.data?.type || 'unknown'; }
+
+function isThreatType(t: string) { return t === 'sanctioned' || t === 'mixer'; }
+function isVaspType(t: string) { return t === 'vasp'; }
+function isKeyCategory(t: string) { return t === 'suspect' || isThreatType(t) || isVaspType(t); }
+
+function shapeKeyOf(node: GraphNode): string {
+  const t = typeOf(node);
+  if (t === 'suspect' && node.data?.isSanctioned) return 'suspect_sanctioned';
+  return t;
+}
 
 function labelOf(node: GraphNode) {
   if (node.data?.label) return node.data.label;
@@ -59,16 +115,77 @@ function labelOf(node: GraphNode) {
   return addr || node.id;
 }
 
-function trunc(label: string) { return label.length > 13 ? `${label.slice(0, 6)}…${label.slice(-4)}` : label; }
+function trunc(label: string) {
+  return label.length > 13 ? `${label.slice(0, 6)}…${label.slice(-4)}` : label;
+}
 
-// Camera-distance sweet-spot — labels read at ~10–14 units, hide below 8 and
-// only show full address when the user zooms in past 7.
-const LABEL_FULL_ZOOM = 7;
-const LABEL_HIDE_ZOOM = 11;
+function shortEntityLabel(node: GraphNode): string {
+  const t = typeOf(node);
+  const raw = (node.data?.entityName || node.data?.label || '').trim();
+  if (t === 'vasp') {
+    const addr = (node.data?.address || '').toLowerCase();
+    if (addr === '0x4976a4a02f38326660d17bf34b431dc6e2eb2327' && raw.toLowerCase() === 'binance') {
+      return 'Binance 20';
+    }
+    return raw || 'VASP';
+  }
+  if (t === 'suspect') {
+    if (!raw) return 'Target';
+    if (/lazarus/i.test(raw)) return 'Lazarus (Target)';
+    return raw.length > 18 ? `${raw.slice(0, 16)}…` : raw;
+  }
+  if (isThreatType(t)) {
+    if (/euler finance exploiter/i.test(raw)) return 'Euler Exploiter';
+    if (/lazarus group/i.test(raw)) return 'Lazarus';
+    if (/tornado cash/i.test(raw)) return 'Tornado Cash';
+    return raw.length > 18 ? `${raw.slice(0, 16)}…` : (raw || trunc(labelOf(node)));
+  }
+  return trunc(labelOf(node));
+}
+
+// Gentle log(totalFlow) scaling within each category, strictly capped so
+// a normal wallet never outgrows a VASP and nothing outgrows the target.
+function computedNodeWidth(node: GraphNode, sizeFactor: number, isPathMode: boolean): number {
+  const t = typeOf(node);
+  const sk = shapeKeyOf(node);
+  const base = BASE_WIDTH[sk] ?? NORMAL_BASE;
+  const flow = Math.max(0, node.data?.totalFlow ?? 0);
+  const logBoost = Math.log10(1 + flow);
+
+  let mult = 1.0;
+  if (t === 'suspect') {
+    mult = 1.0;
+  } else if (t === 'vasp') {
+    mult = 1 + Math.min(0.14, logBoost * 0.035);
+  } else if (isThreatType(t)) {
+    mult = 1 + Math.min(0.16, logBoost * 0.04);
+  } else {
+    // Hard cap: normal wallet max = 0.80 * 1.32 = 1.056 (< threat 1.12 and < vasp 1.28)
+    mult = 1 + Math.min(0.32, logBoost * 0.065);
+  }
+
+  if (isPathMode) {
+    return base * (t === 'suspect' ? 1.48 : 1.55);
+  }
+  if (t === 'suspect') return base * 1.12;
+  if (isThreatType(t) || t === 'vasp') {
+    // Keep threats and VASPs prominent even in 247-node hubs
+    return base * mult * Math.max(0.84, sizeFactor + 0.12);
+  }
+  return base * mult * sizeFactor;
+}
 
 function hexA(hex: string, alpha: number) {
   const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
   return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function shade(hex: string, amount: number) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  const mix = (c: number) => Math.round(amount >= 0 ? c + (255 - c) * amount : c * (1 + amount));
+  return `rgb(${mix(r)},${mix(g)},${mix(b)})`;
 }
 
 function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -92,36 +209,39 @@ function makeTexture(draw: (ctx: CanvasRenderingContext2D) => void, w = 256, h =
   return texture;
 }
 
-// Lighten (amount > 0) or darken (amount < 0) a hex color toward white/black.
-function shade(hex: string, amount: number) {
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  const mix = (c: number) => Math.round(amount >= 0 ? c + (255 - c) * amount : c * (1 + amount));
-  return `rgb(${mix(r)},${mix(g)},${mix(b)})`;
-}
-
-function drawShape(ctx: CanvasRenderingContext2D, type: string, active: boolean) {
+// B1: Return to glossy shaded spheres coloured by category, with soft glow on
+// threats/VASPs, crimson ring + '!' badge on sanctioned target, muted slate on
+// normal wallets (no glow).
+function drawSphereShape(ctx: CanvasRenderingContext2D, shapeKey: string, active: boolean) {
   const cx = 128, cy = 128;
-  const color = COLORS[type] ?? COLORS.unknown;
-  const r = 94;
+  const color = COLORS[shapeKey] ?? COLORS.unknown;
+  const isNormal = shapeKey === 'intermediary' || shapeKey === 'unknown';
+  const isTarget = shapeKey === 'suspect' || shapeKey === 'suspect_sanctioned';
+  const isSanctionedTarget = shapeKey === 'suspect_sanctioned';
+  const isThreat = shapeKey === 'sanctioned' || shapeKey === 'mixer';
+  const isVasp = shapeKey === 'vasp';
+  const r = isSanctionedTarget ? 78 : 82;
 
-  // Drop shadow cast by the orb — offset down-right so a dark crescent
-  // peeks out behind the sphere and reads as depth
-  const drop = ctx.createRadialGradient(cx + 12, cy + 16, r * 0.4, cx + 12, cy + 16, r + 10);
-  drop.addColorStop(0, 'rgba(0,0,0,0.5)');
-  drop.addColorStop(0.75, 'rgba(0,0,0,0.35)');
-  drop.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = drop;
-  ctx.beginPath();
-  ctx.arc(cx + 12, cy + 16, r + 10, 0, Math.PI * 2);
-  ctx.fill();
+  // Soft radial glow behind Threats, VASPs, and Target (NO glow on normal wallets)
+  if (isThreat || isVasp || isTarget) {
+    const glowColor = isSanctionedTarget ? '#ef4444' : color;
+    const glowRadius = isSanctionedTarget ? r + 42 : r + 38;
+    const glowAlpha = active ? 0.50 : (isTarget ? 0.32 : 0.38);
+    const glow = ctx.createRadialGradient(cx, cy, r * 0.6, cx, cy, glowRadius);
+    glow.addColorStop(0, hexA(glowColor, glowAlpha));
+    glow.addColorStop(0.55, hexA(glowColor, glowAlpha * 0.42));
+    glow.addColorStop(1, hexA(glowColor, 0));
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, glowRadius, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  // Contact shadow — grounds the orb and sells the 3D float
+  // Contact shadow — grounds the glossy orb
   const shY = cy + r * 0.88;
-  const shadow = ctx.createRadialGradient(cx, shY, 0, cx, shY, 62);
-  shadow.addColorStop(0, 'rgba(0,0,0,0.68)');
-  shadow.addColorStop(0.55, 'rgba(0,0,0,0.3)');
+  const shadow = ctx.createRadialGradient(cx, shY, 0, cx, shY, 60);
+  shadow.addColorStop(0, isNormal ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.68)');
+  shadow.addColorStop(0.55, isNormal ? 'rgba(0,0,0,0.18)' : 'rgba(0,0,0,0.28)');
   shadow.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.save();
   ctx.translate(cx, shY);
@@ -129,37 +249,37 @@ function drawShape(ctx: CanvasRenderingContext2D, type: string, active: boolean)
   ctx.translate(-cx, -shY);
   ctx.fillStyle = shadow;
   ctx.beginPath();
-  ctx.arc(cx, shY, 62, 0, Math.PI * 2);
+  ctx.arc(cx, shY, 60, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  // Lit sphere body — key light from top-left, falloff to lower-right
+  // Lit glossy sphere body — key light from top-left, falloff to lower-right
   const body = ctx.createRadialGradient(
     cx - r * 0.4, cy - r * 0.45, r * 0.08,
     cx - r * 0.08, cy - r * 0.05, r * 1.18
   );
-  body.addColorStop(0, shade(color, 0.7));
-  body.addColorStop(0.25, shade(color, 0.28));
-  body.addColorStop(0.55, color);
-  body.addColorStop(0.85, shade(color, -0.3));
-  body.addColorStop(1, shade(color, -0.52));
+  body.addColorStop(0, shade(color, isNormal ? 0.42 : 0.68));
+  body.addColorStop(0.28, shade(color, isNormal ? 0.16 : 0.28));
+  body.addColorStop(0.58, color);
+  body.addColorStop(0.86, shade(color, -0.32));
+  body.addColorStop(1, shade(color, -0.54));
   ctx.fillStyle = body;
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fill();
 
-  // Specular highlight — the glossy spot
+  // Specular highlight — glossy spot
   const specX = cx - r * 0.4, specY = cy - r * 0.46;
   const spec = ctx.createRadialGradient(specX, specY, 1, specX, specY, r * 0.42);
-  spec.addColorStop(0, `rgba(255,255,255,${active ? 0.95 : 0.75})`);
-  spec.addColorStop(0.35, 'rgba(255,255,255,0.16)');
+  spec.addColorStop(0, `rgba(255,255,255,${active ? 0.92 : isNormal ? 0.36 : 0.76})`);
+  spec.addColorStop(0.35, `rgba(255,255,255,${isNormal ? 0.08 : 0.18})`);
   spec.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = spec;
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fill();
 
-  // Rim light along the lower-right edge — bounce light, gives roundness
+  // Rim bounce light along lower-right edge
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -167,109 +287,135 @@ function drawShape(ctx: CanvasRenderingContext2D, type: string, active: boolean)
   const rimX = cx + r * 0.5, rimY = cy + r * 0.55;
   const rim = ctx.createRadialGradient(rimX, rimY, r * 0.45, rimX, rimY, r * 0.85);
   rim.addColorStop(0, 'rgba(255,255,255,0)');
-  rim.addColorStop(1, 'rgba(255,255,255,0.22)');
+  rim.addColorStop(1, `rgba(255,255,255,${isNormal ? 0.12 : 0.24})`);
   ctx.fillStyle = rim;
   ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
   ctx.restore();
 
   // Crisp silhouette edge
-  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = active ? 'rgba(255,255,255,0.85)' : 'rgba(0,0,0,0.38)';
+  ctx.lineWidth = active ? 3.5 : 2;
   ctx.beginPath();
   ctx.arc(cx, cy, r - 1, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Selection ring / suspect halo
-  if (active || type === 'suspect') {
+  // Sanctioned Target: crimson outer ring + top-right '!' badge
+  if (isSanctionedTarget) {
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 13, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.42)';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 22, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const bx = cx + r * 0.72, by = cy - r * 0.72, br = 22;
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.beginPath();
+    ctx.arc(0, 0, br, 0, Math.PI * 2);
+    ctx.fillStyle = '#ef4444';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 28px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('!', 0, 1);
+    ctx.restore();
+  } else if (active || isTarget) {
     ctx.strokeStyle = active ? '#ffffff' : hexA(color, 0.9);
-    ctx.lineWidth = active ? 5 : 3.5;
+    ctx.lineWidth = active ? 4.5 : 3.5;
     ctx.beginPath();
     ctx.arc(cx, cy, r + (active ? 10 : 7), 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  // Draw inner vector icons with a soft drop shadow for depth
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(2.2, 2.2);
-  ctx.shadowColor = 'rgba(0,0,0,0.45)';
-  ctx.shadowBlur = 5;
-  ctx.shadowOffsetY = 2;
-  ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 2.0;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  if (type === 'vasp') {
-    // Bank icon
-    ctx.beginPath();
-    ctx.moveTo(-16, -4);
-    ctx.lineTo(0, -18);
-    ctx.lineTo(16, -4);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillRect(-17, -3, 34, 3);
-    ctx.fillRect(-18, 12, 36, 4);
-
-    [-12, -2, 8].forEach(colX => {
-      ctx.fillRect(colX, 1, 4, 10);
-    });
-  } else if (type === 'mixer') {
-    // Swirl icon
-    for (let i = 0; i < 3; i++) {
-      ctx.beginPath();
-      const startAngle = (i * 2 * Math.PI) / 3;
-      for (let t = 0; t <= 1; t += 0.1) {
-        const r = 16 * (0.2 + 0.65 * t);
-        const angle = startAngle + t * Math.PI * 1.25;
-        const px = r * Math.cos(angle);
-        const py = r * Math.sin(angle);
-        if (t === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
-    }
-  } else {
-    // Wallet icon
-    const w = 24;
-    const h = 17;
-    ctx.beginPath();
-    roundRectPath(ctx, -w / 2, -h / 2, w, h, 3);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(-w / 2, -3);
-    ctx.lineTo(1, -3);
-    ctx.stroke();
-
-    ctx.beginPath();
-    roundRectPath(ctx, w / 2 - 8, -4, 8, 8, 2);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(w / 2 - 4, 0, 1.4, 0, Math.PI * 2);
+  // Inner icons (Bank on VASP, Swirl on Mixer, '!' on Sanctioned Threat, Wallet on Target)
+  if (!isNormal) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(2.05, 2.05);
+    ctx.shadowColor = 'rgba(0,0,0,0.48)';
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetY = 2;
     ctx.fillStyle = '#ffffff';
-    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.1;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (isVasp) {
+      // Bank icon
+      ctx.beginPath();
+      ctx.moveTo(-16, -4);
+      ctx.lineTo(0, -18);
+      ctx.lineTo(16, -4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillRect(-17, -3, 34, 3);
+      ctx.fillRect(-18, 12, 36, 4);
+      [-12, -2, 8].forEach(colX => { ctx.fillRect(colX, 1, 4, 10); });
+    } else if (shapeKey === 'mixer') {
+      // Swirl icon
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        const startAngle = (i * 2 * Math.PI) / 3;
+        for (let t = 0; t <= 1; t += 0.1) {
+          const rad = 15 * (0.2 + 0.65 * t);
+          const angle = startAngle + t * Math.PI * 1.25;
+          const px = rad * Math.cos(angle);
+          const py = rad * Math.sin(angle);
+          if (t === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+    } else if (shapeKey === 'sanctioned') {
+      ctx.font = '800 32px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('!', 0, 1);
+    } else {
+      // Target wallet icon
+      const w = 22, h = 16;
+      ctx.beginPath();
+      roundRectPath(ctx, -w / 2, -h / 2, w, h, 3);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, -3);
+      ctx.lineTo(1, -3);
+      ctx.stroke();
+      ctx.beginPath();
+      roundRectPath(ctx, w / 2 - 8, -4, 8, 8, 2);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(w / 2 - 4, 0, 1.4, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+    }
+    ctx.restore();
   }
-  ctx.restore();
 }
 
 let shapeCache: Record<string, [THREE.Texture, THREE.Texture]> | null = null;
 function shapeTextures() {
   if (!shapeCache) {
     shapeCache = {};
-    for (const type of Object.keys(COLORS)) {
-      // Draw at 2× resolution so the sphere shading stays smooth when a
-      // node is rendered large (root/suspect boost, hover zoom).
+    for (const key of Object.keys(COLORS)) {
       const draw2x = (active: boolean) => (ctx: CanvasRenderingContext2D) => {
         ctx.scale(2, 2);
-        drawShape(ctx, type, active);
+        drawSphereShape(ctx, key, active);
       };
-      shapeCache[type] = [
+      shapeCache[key] = [
         makeTexture(draw2x(false), 512, 512),
         makeTexture(draw2x(true), 512, 512),
       ];
@@ -279,218 +425,566 @@ function shapeTextures() {
 }
 
 let ringCache: Record<string, THREE.Texture> = {};
-function ringTexture(type: string) {
-  if (!ringCache[type]) {
-    ringCache[type] = makeTexture(ctx => {
-      const color = COLORS[type] ?? COLORS.unknown;
-      ctx.strokeStyle = hexA(color, 0.9);
+function ringTexture(shapeKey: string) {
+  if (!ringCache[shapeKey]) {
+    ringCache[shapeKey] = makeTexture(ctx => {
+      const color = shapeKey === 'suspect_sanctioned' ? '#ef4444' : (COLORS[shapeKey] ?? COLORS.unknown);
+      ctx.strokeStyle = hexA(color, 0.92);
       ctx.lineWidth = 6;
-      ctx.beginPath(); ctx.arc(128, 128, 108, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(128, 128, 110, 0, Math.PI * 2); ctx.stroke();
     });
   }
-  return ringCache[type];
+  return ringCache[shapeKey];
 }
 
-function labelTexture(node: GraphNode) {
-  const type = typeOf(node);
-  // VASP labels carry the bank name (already short) — show it directly.
-  // Everything else uses the shortened 0x12ab…89ef form so the canvas
-  // doesn't drown in 42-character addresses at low zoom.
-  const isVasp = type === 'vasp';
-  const labelText = isVasp ? labelOf(node) : trunc(labelOf(node));
-  return makeTexture(ctx => {
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 10;
-    ctx.font = '600 44px ui-monospace, "JetBrains Mono", Menlo, monospace';
-    ctx.fillStyle = isVasp ? '#9be7c4' : '#dbe4ee';
-    ctx.fillText(labelText, 320, 60, 600);
-  }, 640, 120);
+// B2: Radial layout with category priority — Threats & VASPs on an evenly-spaced
+// INNER ring well outside the target's core, normal wallets on outer rings sorted
+// by total flow descending (biggest flows closest).
+function radialPriorityPositions(nodes: GraphNode[]): Map<string, THREE.Vector3> {
+  const positions = new Map<string, THREE.Vector3>();
+  if (nodes.length === 0) return positions;
+
+  const root = nodes.find(n => typeOf(n) === 'suspect') ?? nodes[0];
+  positions.set(root.id, new THREE.Vector3(0, 0, 0.08));
+
+  const innerEntities: GraphNode[] = [];
+  const normalWallets: GraphNode[] = [];
+  for (const n of nodes) {
+    if (n.id === root.id) continue;
+    const t = typeOf(n);
+    if (isThreatType(t) || isVaspType(t)) {
+      innerEntities.push(n);
+    } else {
+      normalWallets.push(n);
+    }
+  }
+
+  // Put VASPs first (so Binance lands at a prominent clear angle like right/upper-right),
+  // followed by unique named threats (e.g. Euler Exploiter) then remaining threats.
+  innerEntities.sort((a, b) => {
+    const score = (n: GraphNode) => {
+      const t = typeOf(n);
+      if (t === 'vasp') return 0;
+      const nm = (n.data?.entityName || '').toLowerCase();
+      if (nm && !nm.includes('lazarus')) return 1;
+      return 2;
+    };
+    const diff = score(a) - score(b);
+    if (diff !== 0) return diff;
+    return (b.data?.totalFlow ?? 0) - (a.data?.totalFlow ?? 0);
+  });
+
+  // Inner ring: evenly spaced around 2π with comfortable clearance from target
+  const innerCount = innerEntities.length;
+  const innerRadius = innerCount > 0
+    ? Math.max(3.8, (innerCount * 2.1) / (2 * Math.PI))
+    : 0;
+  innerEntities.forEach((n, i) => {
+    // Start at -π/8 so VASP sits clearly at bottom-right / right, never vertical-stacked
+    const angle = (i / innerCount) * Math.PI * 2 - Math.PI / 8;
+    positions.set(n.id, new THREE.Vector3(
+      Math.cos(angle) * innerRadius,
+      Math.sin(angle) * innerRadius,
+      0.04
+    ));
+  });
+
+  // Outer rings: normal wallets sorted by total flow descending (biggest flows closest)
+  normalWallets.sort((a, b) => (b.data?.totalFlow ?? 0) - (a.data?.totalFlow ?? 0));
+
+  const RING_ARC = normalWallets.length > 120 ? 1.48 : 1.75;
+  const RING_GAP = normalWallets.length > 120 ? 1.62 : 1.95;
+  let radius = innerRadius > 0 ? innerRadius + 2.6 : 3.6;
+  let idx = 0;
+  let ringIdx = 0;
+  while (idx < normalWallets.length) {
+    const remaining = normalWallets.length - idx;
+    const capacity = Math.min(
+      remaining,
+      Math.max(10, Math.floor((2 * Math.PI * radius) / RING_ARC))
+    );
+    const phaseOffset = ringIdx * 0.45 + 0.18;
+    for (let k = 0; k < capacity; k++) {
+      const n = normalWallets[idx + k];
+      const angle = (k / capacity) * Math.PI * 2 + phaseOffset;
+      positions.set(n.id, new THREE.Vector3(
+        Math.cos(angle) * radius,
+        Math.sin(angle) * radius,
+        -0.06 - (ringIdx % 3) * 0.03
+      ));
+    }
+    idx += capacity;
+    radius += RING_GAP;
+    ringIdx++;
+  }
+
+  return positions;
 }
 
-function forcePosition(node: GraphNode) {
-  return new THREE.Vector3((node.position.x - 300) / 55, -(node.position.y - 220) / 55, 0);
+interface ForceSimNode extends SimulationNodeDatum {
+  id: string;
+  isRoot: boolean;
+  isImportant: boolean;
+  targetRadius: number;
+  collideR: number;
+}
+interface ForceSimLink extends SimulationLinkDatum<ForceSimNode> {
+  source: string | ForceSimNode;
+  target: string | ForceSimNode;
+  dist: number;
+  strength: number;
 }
 
-// Compute the world-space bounding box (half-extents) of all node positions,
-// with a margin so sprites and their labels aren't clipped at the view edge.
+// B2: d3-force layout with category-based link distances & radial bias —
+// important nodes (Threats/VASPs) closer to center, normal wallets farther sorted by flow.
+function forcePriorityPositions(nodes: GraphNode[], edges: GraphEdge[]): Map<string, THREE.Vector3> {
+  const positions = new Map<string, THREE.Vector3>();
+  if (nodes.length === 0) return positions;
+
+  const root = nodes.find(n => typeOf(n) === 'suspect') ?? nodes[0];
+  const nodeById = new Map(nodes.map(n => [n.id, n]));
+  const normalFlows = nodes
+    .filter(n => n.id !== root.id && !isKeyCategory(typeOf(n)))
+    .map(n => n.data?.totalFlow ?? 0)
+    .sort((a, b) => b - a);
+  const maxLogFlow = Math.max(1, Math.log10(1 + (normalFlows[0] ?? 1)));
+
+  const importantNodes = nodes.filter(n => n.id !== root.id && isKeyCategory(typeOf(n)));
+  const importantIdx = new Map(importantNodes.map((n, i) => [n.id, i]));
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  const outerBaseR = nodes.length > 100 ? 8.2 : 6.6;
+  const outerSpread = nodes.length > 100 ? 5.6 : 2.8;
+  const innerTargetR = nodes.length > 100 ? 5.0 : 4.2;
+
+  const simNodes: ForceSimNode[] = nodes.map((n, idx) => {
+    const isRoot = n.id === root.id;
+    const t = typeOf(n);
+    const isImportant = !isRoot && isKeyCategory(t);
+    if (isRoot) {
+      return { id: n.id, isRoot: true, isImportant: true, targetRadius: 0, collideR: 2.0, x: 0, y: 0, fx: 0, fy: 0 };
+    }
+    if (isImportant) {
+      const k = importantIdx.get(n.id) ?? 0;
+      const angle = (k / Math.max(1, importantNodes.length)) * Math.PI * 2 - Math.PI / 8;
+      return {
+        id: n.id,
+        isRoot: false,
+        isImportant: true,
+        targetRadius: innerTargetR,
+        collideR: t === 'vasp' ? 1.85 : 1.72,
+        x: Math.cos(angle) * innerTargetR,
+        y: Math.sin(angle) * innerTargetR,
+      };
+    }
+    const flow = Math.max(0, n.data?.totalFlow ?? 0);
+    const normFlow = Math.log10(1 + flow) / maxLogFlow; // 0..1 (1 = biggest flow)
+    const targetRadius = outerBaseR + (1 - normFlow) * outerSpread;
+    const angle = idx * goldenAngle;
+    return {
+      id: n.id,
+      isRoot: false,
+      isImportant: false,
+      targetRadius,
+      collideR: nodes.length > 150 ? 0.72 : 0.96,
+      x: Math.cos(angle) * targetRadius,
+      y: Math.sin(angle) * targetRadius,
+    };
+  });
+
+  const idSet = new Set(simNodes.map(n => n.id));
+  const simLinks: ForceSimLink[] = edges
+    .filter(e => idSet.has(e.source) && idSet.has(e.target) && e.source !== e.target)
+    .map(e => {
+      const sNode = nodeById.get(e.source);
+      const tNode = nodeById.get(e.target);
+      const other = e.source === root.id ? tNode : sNode;
+      const otherImp = other ? isKeyCategory(typeOf(other)) : false;
+      const flow = Math.max(0, e.totalValue ?? 0);
+      const normFlow = Math.log10(1 + flow) / maxLogFlow;
+      const dist = otherImp ? innerTargetR : (outerBaseR + (1 - normFlow) * outerSpread);
+      return {
+        source: e.source,
+        target: e.target,
+        dist,
+        strength: otherImp ? 0.85 : 0.35,
+      };
+    });
+
+  const chargeStrength = nodes.length > 150 ? -5.8 : -9.0;
+  const sim = forceSimulation<ForceSimNode>(simNodes)
+    .force(
+      'link',
+      forceLink<ForceSimNode, ForceSimLink>(simLinks)
+        .id(d => d.id)
+        .distance(l => l.dist)
+        .strength(l => l.strength)
+    )
+    .force('charge', forceManyBody<ForceSimNode>().strength(chargeStrength).distanceMax(22))
+    .force('radial', forceRadial<ForceSimNode>(d => d.targetRadius, 0, 0).strength(d => (d.isRoot ? 0 : d.isImportant ? 0.85 : 0.42)))
+    .force('collide', forceCollide<ForceSimNode>(d => d.collideR).iterations(3))
+    .stop();
+
+  const ticks = Math.min(180, Math.max(95, Math.round(18000 / Math.max(nodes.length, 40))));
+  for (let i = 0; i < ticks; i++) sim.tick();
+
+  simNodes.forEach((n, i) => {
+    const x = Number.isFinite(n.x) ? (n.x as number) : 0;
+    const y = Number.isFinite(n.y) ? (n.y as number) : 0;
+    const z = n.isRoot ? 0.08 : n.isImportant ? 0.04 : -0.06 - (i % 3) * 0.02;
+    positions.set(n.id, new THREE.Vector3(x, y, z));
+  });
+  return positions;
+}
+
+// B6: Horizontal left -> right centered layout for Path View (oldest on left -> newest on right)
+function pathHorizontalPositions(nodes: GraphNode[], pathOrder: string[]): Map<string, THREE.Vector3> {
+  const positions = new Map<string, THREE.Vector3>();
+  const pathNodes = nodes.filter(n => n.data?.onPath);
+  if (pathNodes.length === 0) return positions;
+
+  const orderIdx = new Map(pathOrder.map((addr, i) => [addr.toLowerCase(), i]));
+  const ordered = [...pathNodes].sort((a, b) => {
+    const ia = orderIdx.get((a.data?.address || a.id).toLowerCase()) ?? 999;
+    const ib = orderIdx.get((b.data?.address || b.id).toLowerCase()) ?? 999;
+    return ia - ib;
+  });
+
+  const n = ordered.length;
+  const gap = n <= 2 ? 7.6 : Math.min(5.2, 13.0 / (n - 1));
+  const totalW = (n - 1) * gap;
+  ordered.forEach((node, i) => {
+    positions.set(node.id, new THREE.Vector3(-totalW / 2 + i * gap, 0.2, 0.05));
+  });
+  return positions;
+}
+
 interface GraphBounds { halfWidth: number; halfHeight: number; }
-function nodeBounds(nodes: GraphNode[], layoutPositions: Map<string, THREE.Vector3> | null): GraphBounds {
+function nodeBounds(nodes: GraphNode[], layoutPositions: Map<string, THREE.Vector3>, margin = 1.6): GraphBounds {
   let maxX = 0, maxY = 0;
   for (const node of nodes) {
-    const pos = layoutPositions?.get(node.id) ?? forcePosition(node);
+    const pos = layoutPositions.get(node.id);
+    if (!pos) continue;
     const ax = Math.abs(pos.x), ay = Math.abs(pos.y);
     if (ax > maxX) maxX = ax;
     if (ay > maxY) maxY = ay;
   }
-  return { halfWidth: maxX + 1.1, halfHeight: maxY + 1.1 };
+  return { halfWidth: Math.max(3.5, maxX + margin), halfHeight: Math.max(3.0, maxY + margin) };
 }
 
-// Camera distance needed to fit the graph box inside a 45° FOV viewport with
-// `padding` of extra room. Fits the actual box (not a bounding sphere) so
-// wide horizontal layouts fill the view instead of shrinking to their corner
-// radius with huge empty margins top and bottom.
-function cameraDistanceFor(bounds: GraphBounds, aspect: number, padding = 1.12) {
+function cameraDistanceFor(bounds: GraphBounds, aspect: number, padding = 1.16) {
   const vFov = (45 * Math.PI) / 180;
   const halfV = Math.tan(vFov / 2);
   const halfH = halfV * aspect;
   const distV = bounds.halfHeight / halfV;
   const distH = bounds.halfWidth / halfH;
-  return Math.max(6, Math.max(distV, distH) * padding);
+  return Math.max(8, Math.max(distV, distH) * padding);
 }
 
-// Radial layout spacing (world units). Rings are sized so adjacent nodes on
-// the same ring keep at least RING_ARC of arc length between them.
-const RING_ARC = 1.6;
-const RING_GAP = 1.7; // radial distance between rings / depth bands
+// Lightweight flat ribbon geometry in XY plane (~32 triangles per emphasized edge vs 220+ for TubeGeometry)
+function buildRibbonGeometry(points: THREE.Vector3[], halfWidth: number): THREE.BufferGeometry {
+  const n = points.length;
+  const positions = new Float32Array(n * 2 * 3);
+  const indices: number[] = [];
 
-function radialPositions(nodes: GraphNode[], edges: GraphEdge[]) {
-  const adjacency = new Map<string, Set<string>>();
-  for (const edge of edges) {
-    if (!adjacency.has(edge.source)) adjacency.set(edge.source, new Set());
-    if (!adjacency.has(edge.target)) adjacency.set(edge.target, new Set());
-    adjacency.get(edge.source)!.add(edge.target);
-    adjacency.get(edge.target)!.add(edge.source);
-  }
-  const root = nodes.find(n => n.data?.type === 'suspect') ?? nodes[0];
-  const depth = new Map<string, number>([[root.id, 0]]);
-  const queue = [root.id];
-  while (queue.length) {
-    const current = queue.shift()!;
-    for (const neighbor of adjacency.get(current) ?? []) {
-      if (!depth.has(neighbor)) { depth.set(neighbor, depth.get(current)! + 1); queue.push(neighbor); }
+  for (let i = 0; i < n; i++) {
+    const p = points[i];
+    const prev = points[Math.max(0, i - 1)];
+    const next = points[Math.min(n - 1, i + 1)];
+    const tx = next.x - prev.x;
+    const ty = next.y - prev.y;
+    const len = Math.hypot(tx, ty) || 1;
+    const nx = (-ty / len) * halfWidth;
+    const ny = (tx / len) * halfWidth;
+
+    const base = i * 6;
+    positions[base] = p.x + nx;
+    positions[base + 1] = p.y + ny;
+    positions[base + 2] = p.z;
+    positions[base + 3] = p.x - nx;
+    positions[base + 4] = p.y - ny;
+    positions[base + 5] = p.z;
+
+    if (i < n - 1) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b, c, b, d, c);
     }
   }
 
-  // Population per depth (root excluded — it sits at the centre).
-  const counts = new Map<number, number>();
-  for (const node of nodes) {
-    if (node.id === root.id) continue;
-    const d = depth.get(node.id) ?? 3;
-    counts.set(d, (counts.get(d) ?? 0) + 1);
-  }
-
-  // Pre-compute rings per depth: capacity grows with circumference, so a
-  // dense layer fans out across several concentric rings instead of clumping
-  // onto one. Each depth band starts outside the previous band's outermost
-  // ring so bands never overlap.
-  const ringsByDepth = new Map<number, Array<{ radius: number; capacity: number }>>();
-  let outerRadius = 0;
-  for (const d of Array.from(counts.keys()).sort((a, b) => a - b)) {
-    let remaining = counts.get(d)!;
-    let radius = Math.max(outerRadius + RING_GAP, 1.3);
-    const rings: Array<{ radius: number; capacity: number }> = [];
-    while (remaining > 0) {
-      const capacity = Math.min(remaining, Math.max(6, Math.floor((2 * Math.PI * radius) / RING_ARC)));
-      rings.push({ radius, capacity });
-      remaining -= capacity;
-      radius += RING_GAP;
-    }
-    ringsByDepth.set(d, rings);
-    outerRadius = rings[rings.length - 1].radius;
-  }
-
-  const counters = new Map<number, number>();
-  const positions = new Map<string, THREE.Vector3>([[root.id, new THREE.Vector3(0, 0, 0)]]);
-  for (const node of nodes) {
-    if (node.id === root.id) continue;
-    const d = depth.get(node.id) ?? 3;
-    const i = counters.get(d) ?? 0; counters.set(d, i + 1);
-    // Locate this node's ring and slot within its depth band.
-    const rings = ringsByDepth.get(d)!;
-    let ringIndex = 0, indexInRing = i;
-    while (ringIndex < rings.length - 1 && indexInRing >= rings[ringIndex].capacity) {
-      indexInRing -= rings[ringIndex].capacity;
-      ringIndex++;
-    }
-    const ring = rings[ringIndex];
-    const angle = (indexInRing / ring.capacity) * Math.PI * 2 + ringIndex * 0.7 + d * 1.1;
-    positions.set(node.id, new THREE.Vector3(
-      Math.cos(angle) * ring.radius,
-      Math.sin(angle) * ring.radius,
-      (i % 3) * 0.22 - 0.22
-    ));
-  }
-  return positions;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  return geo;
 }
 
-interface NodeEntry { node: GraphNode; type: string; width: number; base: THREE.Vector3; seed: number; shape: THREE.Sprite; label: THREE.Sprite; labelOffsetY: number; pulse?: THREE.Sprite; active: boolean; onPath: boolean; appearOrder: number; }
-interface EdgeEntry { material: THREE.LineBasicMaterial | THREE.LineDashedMaterial; source: string; target: string; baseColor: THREE.Color; onPath: boolean; outsideWindow: boolean; appearOrder: number; }
+function computeTooltipCoords(
+  px: number,
+  py: number,
+  rectW: number,
+  rectH: number,
+  tooltipW: number,
+  tooltipH: number,
+  avoidPoints: Array<{ x: number; y: number; weight?: number }> = []
+) {
+  const margin = 12;
+  const offset = 22;
 
-export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels = true, onNodeClick }: Props) {
+  const overlapPenalty = (left: number, top: number) => {
+    let score = 0;
+    for (const p of avoidPoints) {
+      if (
+        p.x >= left - 26 && p.x <= left + tooltipW + 26 &&
+        p.y >= top - 26 && p.y <= top + tooltipH + 26
+      ) {
+        score += p.weight ?? 1;
+      }
+    }
+    return score;
+  };
+
+  // Candidate placements: 4 close quadrants + 4 slightly wider flanks so hub tooltips
+  // can avoid covering the VASP (e.g. Binance) or nearby threat spheres.
+  const candidates = [
+    { left: px + offset, top: py + offset },
+    { left: px - tooltipW - offset, top: py + offset },
+    { left: px + offset, top: py - tooltipH - offset },
+    { left: px - tooltipW - offset, top: py - tooltipH - offset },
+    { left: px - tooltipW - 56, top: py - tooltipH / 2 },
+    { left: px + 56, top: py - tooltipH / 2 },
+    { left: px - tooltipW / 2, top: py - tooltipH - 48 },
+    { left: px - tooltipW / 2, top: py + 48 },
+  ];
+
+  const fits = (c: { left: number; top: number }) =>
+    c.left >= margin &&
+    c.top >= margin &&
+    c.left + tooltipW <= rectW - margin &&
+    c.top + tooltipH <= rectH - margin;
+
+  const valid = candidates.filter(fits);
+  const pool = valid.length > 0 ? valid : candidates;
+
+  let best = pool[0];
+  let bestPenalty = Infinity;
+  for (const c of pool) {
+    const pen = overlapPenalty(c.left, c.top);
+    if (pen < bestPenalty) {
+      bestPenalty = pen;
+      best = c;
+      if (pen === 0) break;
+    }
+  }
+
+  return {
+    x: Math.max(margin, Math.min(best.left, rectW - tooltipW - margin)),
+    y: Math.max(margin, Math.min(best.top, rectH - tooltipH - margin)),
+  };
+}
+
+function distToSegmentSq(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return (px - x1) ** 2 + (py - y1) ** 2;
+  let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+  t = Math.max(0, Math.min(1, t));
+  const cx = x1 + t * dx;
+  const cy = y1 + t * dy;
+  return (px - cx) ** 2 + (py - cy) ** 2;
+}
+
+interface NodeEntry {
+  node: GraphNode;
+  type: string;
+  shapeKey: string;
+  width: number;
+  base: THREE.Vector3;
+  baseOpacity: number;
+  shape: THREE.Sprite;
+  pulse?: THREE.Sprite;
+  active: boolean;
+  onPath: boolean;
+}
+
+interface EdgeEntry {
+  edge: GraphEdge;
+  idx: number;
+  source: string;
+  target: string;
+  directionColor: THREE.Color;
+  quietColor: THREE.Color;
+  emphasizedByDefault: boolean;
+  onPath: boolean;
+  outsideWindow: boolean;
+  // Lightweight line used for quiet edges and dashed outsideWindow edges
+  line?: THREE.Line;
+  lineMaterial?: THREE.LineBasicMaterial | THREE.LineDashedMaterial;
+  // Flat 2D ribbon strip (max 3px) used for emphasized solid edges
+  ribbon?: THREE.Mesh;
+  ribbonMaterial?: THREE.MeshBasicMaterial;
+  // Arrowhead transform data for single InstancedMesh
+  arrowPos: THREE.Vector3;
+  arrowQuat: THREE.Quaternion;
+  arrowScale: number;
+  // Sampled points for fast 2D screen-space edge hover picking (no TubeGeometry colliders)
+  samplePoints: THREE.Vector3[];
+}
+
+interface PermLabelSpec {
+  nodeId: string;
+  text: string;
+  subText?: string;
+  priority: number;
+  tone: 'target' | 'vasp' | 'threat';
+}
+
+export default function GraphCanvas({
+  nodes,
+  edges,
+  layout = 'radial',
+  showLabels = true,
+  pathMeta = null,
+  onNodeClick,
+}: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
-  const [hover, setHover] = useState<{ node: GraphNode; x: number; y: number } | null>(null);
+  const labelRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const pathEdgeLabelRef = useRef<HTMLDivElement | null>(null);
+  const [hoverNode, setHoverNode] = useState<{ node: GraphNode; x: number; y: number } | null>(null);
+  const [hoverEdge, setHoverEdge] = useState<{ edge: GraphEdge; sourceLabel: string; targetLabel: string; x: number; y: number } | null>(null);
+  const [pinnedId, setPinnedId] = useState<string | null>(null);
+
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
-  const stateRef = useRef({ hovered: null as string | null, selected: null as string | null });
+  const layoutPositionsRef = useRef<Map<string, THREE.Vector3>>(new Map());
+  const stateRef = useRef({
+    hoveredNode: null as string | null,
+    hoveredEdge: null as string | null,
+    pinnedNode: null as string | null,
+  });
   const labelsRef = useRef(showLabels);
   const clickRef = useRef(onNodeClick);
-  const clockRef = useRef<THREE.Clock | null>(null);
-  // Disable path-focus entirely when no node lies on the attribution path —
-  // otherwise the focus phase would dim the whole graph.
-  const hasPath = nodes.some(n => n.data?.onPath);
-  const hasPathRef = useRef(hasPath);
-  hasPathRef.current = hasPath;
-
-  // `pathMode` keeps the canvas in path-focused view (off-path nodes/edges hidden).
-  // `replayNonce` increments to re-run the intro animation without re-creating the scene.
-  const [pathMode, setPathMode] = useState(hasPath);
-  const [replayNonce, setReplayNonce] = useState(0);
-  const pathModeRef = useRef(hasPath);
-  pathModeRef.current = pathMode;
-  const instantModeRef = useRef(false);
   labelsRef.current = showLabels;
   clickRef.current = onNodeClick;
 
-  // Keep `pathMode` synced when `hasPath` changes (e.g. timeframe filter or
-  // analysis without a VASP path must automatically show the Full graph).
-  useEffect(() => {
-    if (!hasPath) {
-      instantModeRef.current = true;
-      setPathMode(false);
-    } else {
-      instantModeRef.current = false;
-      setPathMode(true);
-    }
-  }, [hasPath]);
+  const hasPath = useMemo(() => nodes.some(n => n.data?.onPath), [nodes]);
+  const [pathMode, setPathMode] = useState(false);
 
-  // Reset the animation clock on replay — re-runs the intro animation without
-  // re-creating the Three.js scene.
+  // If the current graph loses its path, exit path mode gracefully
   useEffect(() => {
-    clockRef.current = new THREE.Clock();
-  }, [replayNonce]);
+    if (!hasPath && pathMode) setPathMode(false);
+  }, [hasPath, pathMode]);
+
+  // Clear pin when graph dataset changes
+  useEffect(() => {
+    stateRef.current.pinnedNode = null;
+    setPinnedId(null);
+  }, [nodes, edges, pathMode]);
+
+  // Active subset: in Path mode render ONLY the path nodes & path edges horizontally
+  const activeGraph = useMemo(() => {
+    if (pathMode && hasPath) {
+      const pNodes = nodes.filter(n => n.data?.onPath);
+      const pIds = new Set(pNodes.map(n => n.id));
+      const pEdges = edges.filter(e => e.onPath && pIds.has(e.source) && pIds.has(e.target));
+      return { nodes: pNodes, edges: pEdges, isPath: true };
+    }
+    return { nodes, edges, isPath: false };
+  }, [nodes, edges, pathMode, hasPath]);
+
+  // B5: Permanent labels ONLY for Target, Threats, and VASPs (wallets only on hover)
+  const permanentLabels: PermLabelSpec[] = useMemo(() => {
+    const specs: PermLabelSpec[] = [];
+    for (const n of activeGraph.nodes) {
+      const t = typeOf(n);
+      if (!isKeyCategory(t) && !activeGraph.isPath) continue;
+      const text = shortEntityLabel(n);
+      const priority = t === 'suspect'
+        ? 1
+        : t === 'vasp'
+          ? 2
+          : (text.toLowerCase() !== 'lazarus' ? 3 : 4);
+      const tone: PermLabelSpec['tone'] = t === 'suspect'
+        ? 'target'
+        : t === 'vasp'
+          ? 'vasp'
+          : 'threat';
+      specs.push({
+        nodeId: n.id,
+        text,
+        subText: activeGraph.isPath ? trunc(n.data?.address || n.id) : undefined,
+        priority,
+        tone,
+      });
+    }
+    specs.sort((a, b) => a.priority - b.priority);
+    return specs;
+  }, [activeGraph]);
+
+  // B6: Path View edge label & narrative caption
+  const pathBanner = useMemo(() => {
+    if (!activeGraph.isPath) return null;
+    const pEdge = activeGraph.edges[0];
+    const dir = pathMeta?.direction ?? (pEdge?.direction === 'incoming' ? 'incoming' : 'outgoing');
+    const val = pEdge?.totalValue ?? pathMeta?.totalValue ?? 0;
+    const asset = pEdge?.asset || pathMeta?.asset || 'ETH';
+    const dateStr = pathMeta?.date || null;
+    const flowKind = dir === 'incoming' ? 'exchange withdrawal' : 'deposit';
+
+    const edgeParts = [`${Number(val).toFixed(4)} ${asset}`];
+    if (dateStr) edgeParts.push(dateStr);
+    edgeParts.push(flowKind);
+    const edgeLabel = edgeParts.join(' · ');
+
+    const vaspAddr = (pathMeta?.vaspAddress || '').toLowerCase();
+    const rawVaspName = pathMeta?.vaspName || 'VASP';
+    const vaspDisplay = (vaspAddr === '0x4976a4a02f38326660d17bf34b431dc6e2eb2327' && rawVaspName.toLowerCase() === 'binance')
+      ? 'Binance 20 (hot wallet)'
+      : `${rawVaspName} (${pathMeta?.vaspType || 'exchange'})`;
+    const hops = pathMeta?.hops ?? Math.max(1, activeGraph.edges.length);
+    const hopWord = `${hops} hop${hops === 1 ? '' : 's'}`;
+    const caption = dir === 'incoming'
+      ? `${vaspDisplay} funded the target ${hopWord} before activity.`
+      : `Target transferred funds to ${vaspDisplay} across ${hopWord}.`;
+
+    return {
+      edgeLabel,
+      caption,
+      outsideWindow: Boolean(pEdge?.outsideWindow || pathMeta?.outsideWindow),
+      timeframeLabel: pathMeta?.timeframeLabel,
+      dateStr,
+    };
+  }, [activeGraph, pathMeta]);
 
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
 
+    const { nodes: gNodes, edges: gEdges, isPath } = activeGraph;
     const scene = new THREE.Scene();
-    const nodeCount = nodes.length;
+    const nodeCount = gNodes.length;
 
-    // Layout decisions made early so we can fit the camera to the actual
-    // node positions rather than guessing. For radial layout this is the
-    // in-canvas radial position map; for force it's derived per-node.
-    const layoutPositions = layout === 'radial' ? radialPositions(nodes, edges) : null;
-    const bounds = nodeBounds(nodes, layoutPositions);
-    // Width/aspect read from the actual DOM container — keeps the network
-    // centred inside the left graph panel only, not the whole page.
+    const layoutPositions = isPath
+      ? pathHorizontalPositions(gNodes, pathMeta?.pathOrder ?? [])
+      : layout === 'radial'
+        ? radialPriorityPositions(gNodes)
+        : forcePriorityPositions(gNodes, gEdges);
+    layoutPositionsRef.current = layoutPositions;
+
+    const bounds = nodeBounds(gNodes, layoutPositions, isPath ? 2.6 : 1.75);
     const containerWidth = mount.clientWidth || 1;
     const containerHeight = mount.clientHeight || 1;
     const aspect = containerWidth / containerHeight;
 
-    // Adaptive node-size factor: dense graphs shrink nodes moderately so
-    // 1000+ nodes don't blob into a single glowing mass. Caps at 0.55 so
-    // individual nodes remain identifiable.
-    const sizeFactor = Math.max(0.55, 1 - Math.log10(Math.max(nodeCount, 1)) * 0.22);
-    // Adaptive edge / glow opacity: drop default opacity as the graph grows.
-    const edgeFactor = Math.max(0.55, 1 - Math.log10(Math.max(nodeCount, 1)) * 0.12);
+    const sizeFactor = Math.max(0.64, 1 - Math.log10(Math.max(nodeCount, 1)) * 0.16);
+    const initialDistance = cameraDistanceFor(bounds, aspect, isPath ? 1.24 : 1.15);
 
-    // No scene fog — distance fog fades nodes into the background once the
-    // user zooms out past fogFar, which reads as "nodes disappearing".
-    const initialDistance = cameraDistanceFor(bounds, aspect);
     const camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 400);
     camera.position.set(0, 0, initialDistance);
     camera.lookAt(0, 0, 0);
     cameraRef.current = camera;
+
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setClearColor(0x0a0d10, 1);
     renderer.domElement.style.display = 'block';
@@ -500,13 +994,11 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.minDistance = 3;
-    // Max zoom-out scales with how big the graph actually is — 1000-node
-    // graphs let the user pull way back; 20-node graphs cap close in.
-    controls.maxDistance = Math.max(35, initialDistance * 1.8);
+    controls.maxDistance = Math.max(40, initialDistance * 2.0);
     controlsRef.current = controls;
 
-    const gridExtent = Math.max(48, Math.max(bounds.halfWidth, bounds.halfHeight) * 2.8);
-    const grid = new THREE.GridHelper(gridExtent, 36, 0x1c232a, 0x11161b);
+    const gridExtent = Math.max(52, Math.max(bounds.halfWidth, bounds.halfHeight) * 2.8);
+    const grid = new THREE.GridHelper(gridExtent, 36, 0x1a2128, 0x10151a);
     grid.rotation.x = Math.PI / 2;
     grid.position.z = -0.9;
     scene.add(grid);
@@ -515,125 +1007,272 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     const track = <T extends { dispose: () => void }>(resource: T): T => { disposables.push(resource); return resource; };
 
     const shapes = shapeTextures();
-    const positions = layoutPositions;
-    const nodeById = new Map(nodes.map(n => [n.id, n]));
+    const nodeById = new Map(gNodes.map(n => [n.id, n]));
+    const rootNode = gNodes.find(n => typeOf(n) === 'suspect') ?? gNodes[0];
+    const rootId = rootNode?.id ?? '';
 
     const neighbors = new Map<string, Set<string>>();
-    for (const edge of edges) {
+    for (const edge of gEdges) {
       if (!neighbors.has(edge.source)) neighbors.set(edge.source, new Set());
       if (!neighbors.has(edge.target)) neighbors.set(edge.target, new Set());
       neighbors.get(edge.source)!.add(edge.target);
       neighbors.get(edge.target)!.add(edge.source);
     }
 
-    // BFS outward from the suspect (root) — gives each node an appearOrder in
-    // [0, 1] used to stagger the formation animation (root pops first).
-    const rootNode = nodes.find(n => n.data?.type === 'suspect') ?? nodes[0];
-    const appearOrder = new Map<string, number>();
-    {
-      const visited = new Set<string>();
-      const queue: string[] = rootNode ? [rootNode.id] : [];
-      let counter = 0;
-      const total = nodes.length || 1;
-      while (queue.length && counter < total) {
-        const id = queue.shift()!;
-        if (visited.has(id)) continue;
-        visited.add(id);
-        appearOrder.set(id, counter++ / total);
-        for (const neighbor of neighbors.get(id) ?? []) {
-          if (!visited.has(neighbor)) queue.push(neighbor);
-        }
-      }
-      // Disconnected components appear last
-      for (const n of nodes) {
-        if (!appearOrder.has(n.id)) appearOrder.set(n.id, 1);
-      }
-    }
+    // B3: Top 10 flows by value (emphasized by default along with Threat, VASP, & Attribution edges)
+    const topFlowEdgeIds = new Set(
+      [...gEdges]
+        .sort((a, b) => (b.totalValue ?? 0) - (a.totalValue ?? 0))
+        .slice(0, 10)
+        .map(e => e.id)
+    );
 
     const nodeEntries: NodeEntry[] = [];
+    const nodeEntryById = new Map<string, NodeEntry>();
     const shapeSprites: THREE.Sprite[] = [];
 
-    for (const node of nodes) {
-      const type = typeOf(node);
-      // Node width shrinks with graph density (LOD). Root keeps its full size
-      // so the suspect remains visually dominant even when surrounded by 1000
-      // intermediaries.
-      const isRootNode = type === 'suspect';
-      const width = (NODE_WIDTH[type] ?? 1.02) * (isRootNode ? 1 : sizeFactor);
-      const base = positions?.get(node.id) ?? forcePosition(node);
-      base.z += ((node.id.length % 7) / 7) * 0.5 - 0.25;
-      const seed = node.id.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-      const onPath = node.data?.onPath ?? false;
-      const order = appearOrder.get(node.id) ?? 1;
+    for (const node of gNodes) {
+      const t = typeOf(node);
+      const shapeKey = shapeKeyOf(node);
+      const width = computedNodeWidth(node, sizeFactor, isPath);
+      const base = (layoutPositions.get(node.id) ?? new THREE.Vector3(0, 0, 0)).clone();
+      const onPath = Boolean(node.data?.onPath);
+      const isNormal = !isKeyCategory(t);
+      const baseOpacity = isNormal ? 0.70 : 1.0;
 
-      const shapeMaterial = track(new THREE.SpriteMaterial({ map: shapes[type][0], transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+      const shapePair = shapes[shapeKey] ?? shapes.unknown;
+      const shapeMaterial = track(new THREE.SpriteMaterial({
+        map: shapePair[0],
+        transparent: true,
+        opacity: baseOpacity,
+        depthTest: false,
+        depthWrite: false,
+      }));
       const shape = new THREE.Sprite(shapeMaterial);
       shape.position.copy(base);
-      shape.scale.set(0.001, 0.001, 1);
-      shape.renderOrder = 2;
+      shape.scale.set(width, width, 1);
+      shape.renderOrder = t === 'suspect' ? 6 : (isThreatType(t) || isVaspType(t)) ? 5 : 3;
       shape.userData = { id: node.id };
       scene.add(shape);
       shapeSprites.push(shape);
 
-      const labelTex = track(labelTexture(node));
-      const labelMaterial = track(new THREE.SpriteMaterial({ map: labelTex, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
-      const label = new THREE.Sprite(labelMaterial);
-      const labelH = 1.7 * (labelTex.image!.height / 640);
-      const labelOffsetY = -(width * 0.6 + labelH / 2);
-      label.position.set(base.x, base.y + labelOffsetY, base.z);
-      label.scale.set(1.7, labelH, 1);
-      label.renderOrder = 3;
-      label.visible = false;
-      scene.add(label);
-
       let pulse: THREE.Sprite | undefined;
-      if (type === 'suspect' || type === 'mixer') {
-        const pulseMaterial = track(new THREE.SpriteMaterial({ map: ringTexture(type), transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+      if (shapeKey === 'suspect_sanctioned') {
+        const pulseMaterial = track(new THREE.SpriteMaterial({
+          map: ringTexture(shapeKey),
+          transparent: true,
+          opacity: 0.45,
+          depthTest: false,
+          depthWrite: false,
+        }));
         pulse = new THREE.Sprite(pulseMaterial);
         pulse.position.copy(base);
-        pulse.scale.set(0.001, 0.001, 1);
-        pulse.renderOrder = 1;
+        pulse.scale.set(width * 1.15, width * 1.15, 1);
+        pulse.renderOrder = 4;
         scene.add(pulse);
       }
 
-      nodeEntries.push({ node, type, width, base, seed, shape, label, labelOffsetY, pulse, active: false, onPath, appearOrder: order });
+      const entry: NodeEntry = {
+        node, type: t, shapeKey, width, base, baseOpacity, shape, pulse, active: false, onPath,
+      };
+      nodeEntries.push(entry);
+      nodeEntryById.set(node.id, entry);
     }
+
+    // World units per screen pixel at initial camera distance (for exact 2-3px max ribbon width)
+    const worldPerPx = (2 * initialDistance * Math.tan((45 * Math.PI) / 360)) / Math.max(containerHeight, 1);
+    const upVec = new THREE.Vector3(0, 1, 0);
+
+    // B9: Single InstancedMesh for ALL arrowheads (1 draw call for 250+ edges)
+    const arrowGeo = track(new THREE.ConeGeometry(0.14, 0.38, 6));
+    const arrowMat = track(new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    }));
+    const arrowInstanced = new THREE.InstancedMesh(arrowGeo, arrowMat, Math.max(1, gEdges.length));
+    arrowInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    arrowInstanced.renderOrder = 4;
+    const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < Math.max(1, gEdges.length); i++) {
+      arrowInstanced.setMatrixAt(i, zeroMat);
+      arrowInstanced.setColorAt(i, new THREE.Color('#ffffff'));
+    }
+    arrowInstanced.instanceMatrix.needsUpdate = true;
+    if (arrowInstanced.instanceColor) arrowInstanced.instanceColor.needsUpdate = true;
+    scene.add(arrowInstanced);
 
     const edgeEntries: EdgeEntry[] = [];
-    for (const edge of edges) {
-      const s = nodeById.get(edge.source);
-      const t = nodeById.get(edge.target);
-      if (!s || !t) continue;
-      const a = positions?.get(edge.source) ?? forcePosition(s);
-      const b = positions?.get(edge.target) ?? forcePosition(t);
-      const mid = a.clone().add(b).multiplyScalar(0.5);
+    const quietColor = new THREE.Color(EDGE_COLORS.quiet);
+    const tempMatrix = new THREE.Matrix4();
+    const tempScaleVec = new THREE.Vector3();
+
+    gEdges.forEach((edge, idx) => {
+      const sNode = nodeById.get(edge.source);
+      const tNode = nodeById.get(edge.target);
+      if (!sNode || !tNode) return;
+      const a = layoutPositions.get(edge.source) ?? new THREE.Vector3(0, 0, 0);
+      const b = layoutPositions.get(edge.target) ?? new THREE.Vector3(0, 0, 0);
       const dir = b.clone().sub(a);
-      const normal = new THREE.Vector3(-dir.y, dir.x, 0).normalize().multiplyScalar(0.4);
+      const len = dir.length();
+      if (len < 1e-4) return;
+
+      const mid = a.clone().add(b).multiplyScalar(0.5);
+      const curveOffset = isPath
+        ? 0
+        : edge.hasReverse
+          ? Math.min(0.95, len * 0.18)
+          : Math.min(0.35, len * 0.055);
+      const normal = new THREE.Vector3(-dir.y, dir.x, 0).normalize().multiplyScalar(curveOffset);
       const control = mid.add(normal);
       const curve = new THREE.QuadraticBezierCurve3(a, control, b);
-      const geometry = track(new THREE.BufferGeometry().setFromPoints(curve.getPoints(40)));
-      const outsideWindow = edge.outsideWindow === true;
-      const baseColor = new THREE.Color(outsideWindow ? '#7a8794' : (edge.color || '#4e5966'));
-      const material = outsideWindow
-        ? track(new THREE.LineDashedMaterial({ color: baseColor, dashSize: 0.25, gapSize: 0.18, transparent: true, opacity: 0 }))
-        : track(new THREE.LineBasicMaterial({ color: baseColor, transparent: true, opacity: 0 }));
-      const line = new THREE.Line(geometry, material);
-      if (outsideWindow) line.computeLineDistances();
-      scene.add(line);
-      const onPath = edge.onPath ?? edge.color === '#57c78a';
-      const sOrder = appearOrder.get(edge.source) ?? 1;
-      const tOrder = appearOrder.get(edge.target) ?? 1;
-      edgeEntries.push({ material, source: edge.source, target: edge.target, baseColor, onPath, outsideWindow, appearOrder: Math.max(sOrder, tOrder) });
-    }
+      const curvePts = curve.getPoints(isPath ? 24 : 16);
 
+      const onPath = edge.onPath === true;
+      const outsideWindow = edge.outsideWindow === true;
+      const touchesImportant = isThreatType(typeOf(sNode)) || isThreatType(typeOf(tNode))
+        || isVaspType(typeOf(sNode)) || isVaspType(typeOf(tNode));
+      const emphasizedByDefault = isPath || onPath || touchesImportant || topFlowEdgeIds.has(edge.id);
+
+      // B3: Keep attribution edge GREEN even when outside window (rendered dashed)
+      const dirHex = onPath
+        ? EDGE_COLORS.attribution
+        : edge.direction === 'outgoing'
+          ? EDGE_COLORS.outgoing
+          : edge.direction === 'incoming'
+            ? EDGE_COLORS.incoming
+            : EDGE_COLORS.peer;
+      const directionColor = new THREE.Color(dirHex);
+
+      let line: THREE.Line | undefined;
+      let lineMaterial: THREE.LineBasicMaterial | THREE.LineDashedMaterial | undefined;
+      let ribbon: THREE.Mesh | undefined;
+      let ribbonMaterial: THREE.MeshBasicMaterial | undefined;
+
+      if (outsideWindow) {
+        const lineGeo = track(new THREE.BufferGeometry().setFromPoints(curve.getPoints(36)));
+        lineMaterial = track(new THREE.LineDashedMaterial({
+          color: directionColor.clone(),
+          dashSize: Math.max(0.28, len * 0.045),
+          gapSize: Math.max(0.18, len * 0.03),
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        }));
+        line = new THREE.Line(lineGeo, lineMaterial);
+        line.computeLineDistances();
+        line.renderOrder = 2;
+        scene.add(line);
+      } else if (emphasizedByDefault) {
+        // B3: Log-scaled width, hard-capped at 3.0px (2-3px crisp flat ribbon)
+        const totalVal = Math.max(0, edge.totalValue ?? 0);
+        const pxWidth = isPath
+          ? 2.8
+          : Math.min(3.0, Math.max(1.8, 1.8 + Math.log10(1 + totalVal) * 0.28));
+        const halfW = (pxWidth * worldPerPx) * 0.5;
+        const ribbonGeo = track(buildRibbonGeometry(curvePts, halfW));
+        ribbonMaterial = track(new THREE.MeshBasicMaterial({
+          color: directionColor.clone(),
+          transparent: true,
+          opacity: onPath ? 0.88 : 0.72,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }));
+        ribbon = new THREE.Mesh(ribbonGeo, ribbonMaterial);
+        ribbon.renderOrder = onPath ? 3 : 2;
+        scene.add(ribbon);
+      } else {
+        // B3 & B9: Quiet thin 1px neutral grey line at 15% opacity, no arrowheads at rest
+        const lineGeo = track(new THREE.BufferGeometry().setFromPoints(curvePts));
+        lineMaterial = track(new THREE.LineBasicMaterial({
+          color: quietColor.clone(),
+          transparent: true,
+          opacity: 0.15,
+          depthWrite: false,
+        }));
+        line = new THREE.Line(lineGeo, lineMaterial);
+        line.renderOrder = 1;
+        scene.add(line);
+      }
+
+      // Arrowhead placement (t = 0.54 along curve, scaled cleanly to world units)
+      const arrowT = isPath ? 0.52 : 0.55;
+      const arrowPos = curve.getPoint(arrowT);
+      arrowPos.z += 0.02;
+      const tangent = curve.getTangent(arrowT).normalize();
+      const arrowQuat = new THREE.Quaternion().setFromUnitVectors(upVec, tangent);
+      const arrowScale = isPath
+        ? Math.max(1.35, worldPerPx * 46)
+        : Math.min(1.15, Math.max(0.55, worldPerPx * (onPath ? 36 : 29)));
+
+      // Sample 9 points for fast 2D screen-space edge hover picking
+      const samplePoints = curve.getPoints(8);
+
+      edgeEntries.push({
+        edge,
+        idx,
+        source: edge.source,
+        target: edge.target,
+        directionColor,
+        quietColor,
+        emphasizedByDefault,
+        onPath,
+        outsideWindow,
+        line,
+        lineMaterial,
+        ribbon,
+        ribbonMaterial,
+        arrowPos,
+        arrowQuat,
+        arrowScale,
+        samplePoints,
+      });
+    });
+
+    const edgeById = new Map(edgeEntries.map(e => [e.edge.id, e]));
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
+    const projVec = new THREE.Vector3();
 
-    const pick = (): NodeEntry | null => {
+    const projectToScreen = (worldPos: THREE.Vector3, width: number, height: number) => {
+      projVec.copy(worldPos).project(camera);
+      return {
+        x: ((projVec.x + 1) / 2) * width,
+        y: ((-projVec.y + 1) / 2) * height,
+      };
+    };
+
+    const pickNode = (): NodeEntry | null => {
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(shapeSprites, false);
       const id = hits[0]?.object.userData?.id as string | undefined;
-      return id ? nodeEntries.find(entry => entry.node.id === id) ?? null : null;
+      return id ? nodeEntryById.get(id) ?? null : null;
+    };
+
+    // Fast 2D screen-space edge picker — zero GPU TubeGeometry collider overhead
+    const pickEdge2D = (px: number, py: number, rectW: number, rectH: number): EdgeEntry | null => {
+      let best: EdgeEntry | null = null;
+      let bestDistSq = 49; // 7px threshold
+      for (const ee of edgeEntries) {
+        const pts = ee.samplePoints;
+        let prev = projectToScreen(pts[0], rectW, rectH);
+        for (let i = 1; i < pts.length; i++) {
+          const curr = projectToScreen(pts[i], rectW, rectH);
+          const dSq = distToSegmentSq(px, py, prev.x, prev.y, curr.x, curr.y);
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            best = ee;
+          }
+          prev = curr;
+        }
+      }
+      return best;
+    };
+
+    let pointerDownPos = { x: 0, y: 0 };
+    const onPointerDown = (event: PointerEvent) => {
+      pointerDownPos = { x: event.clientX, y: event.clientY };
     };
 
     const onPointerMove = (event: PointerEvent) => {
@@ -642,30 +1281,98 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
       const py = event.clientY - rect.top;
       pointer.x = (px / rect.width) * 2 - 1;
       pointer.y = -(py / rect.height) * 2 + 1;
-      const hit = pick();
-      const newHovered = hit?.node.id ?? null;
-      if (newHovered !== stateRef.current.hovered) {
-        stateRef.current.hovered = newHovered;
-        renderer.domElement.style.cursor = newHovered ? 'pointer' : 'grab';
+
+      const nodeHit = pickNode();
+      if (nodeHit) {
+        const newId = nodeHit.node.id;
+        stateRef.current.hoveredNode = newId;
+        stateRef.current.hoveredEdge = null;
+        renderer.domElement.style.cursor = 'pointer';
+
+        const avoidPts: Array<{ x: number; y: number; weight?: number }> = [];
+        // Strongly avoid covering VASPs (weight 6) and Threats (weight 2)
+        for (const nbId of neighbors.get(newId) ?? []) {
+          const nbEntry = nodeEntryById.get(nbId);
+          if (nbEntry && isKeyCategory(nbEntry.type)) {
+            const p = projectToScreen(nbEntry.shape.position, rect.width, rect.height);
+            avoidPts.push({
+              x: p.x,
+              y: p.y,
+              weight: nbEntry.type === 'vasp' ? 6 : nbEntry.type === 'suspect' ? 5 : 2,
+            });
+          }
+        }
+        const pos = computeTooltipCoords(px, py, rect.width, rect.height, 240, 185, avoidPts);
+        setHoverEdge(null);
+        setHoverNode({ node: nodeHit.node, x: pos.x, y: pos.y });
+        return;
       }
-      if (hit) {
-        setHover({ node: hit.node, x: Math.max(0, Math.min(px, rect.width - 215)), y: Math.max(0, Math.min(py, rect.height - 175)) });
-      } else {
-        setHover(null);
+
+      const edgeHit = pickEdge2D(px, py, rect.width, rect.height);
+      if (edgeHit) {
+        stateRef.current.hoveredNode = null;
+        stateRef.current.hoveredEdge = edgeHit.edge.id;
+        renderer.domElement.style.cursor = 'pointer';
+        const srcNode = nodeById.get(edgeHit.source);
+        const dstNode = nodeById.get(edgeHit.target);
+        const pos = computeTooltipCoords(px, py, rect.width, rect.height, 240, 132);
+        setHoverNode(null);
+        setHoverEdge({
+          edge: edgeHit.edge,
+          sourceLabel: srcNode ? shortEntityLabel(srcNode) : trunc(edgeHit.source),
+          targetLabel: dstNode ? shortEntityLabel(dstNode) : trunc(edgeHit.target),
+          x: pos.x,
+          y: pos.y,
+        });
+        return;
       }
+
+      if (stateRef.current.hoveredNode !== null || stateRef.current.hoveredEdge !== null) {
+        stateRef.current.hoveredNode = null;
+        stateRef.current.hoveredEdge = null;
+        renderer.domElement.style.cursor = 'grab';
+      }
+      setHoverNode(null);
+      setHoverEdge(null);
     };
 
     const onPointerLeave = () => {
-      stateRef.current.hovered = null;
-      setHover(null);
+      stateRef.current.hoveredNode = null;
+      stateRef.current.hoveredEdge = null;
+      setHoverNode(null);
+      setHoverEdge(null);
     };
 
-    const onClick = () => {
-      const hit = pick();
-      stateRef.current.selected = hit?.node.id ?? null;
-      if (hit) clickRef.current?.(hit.node);
+    // B4: Clicking a non-target node pins its highlight until empty canvas is clicked;
+    // clicking target inspects it without lighting up 246 edges.
+    const onClick = (event: MouseEvent) => {
+      const moved = Math.hypot(event.clientX - pointerDownPos.x, event.clientY - pointerDownPos.y);
+      if (moved > 5) return; // Ignore orbit pan/drag release
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+      const hit = pickNode();
+      if (!hit) {
+        stateRef.current.pinnedNode = null;
+        setPinnedId(null);
+        clickRef.current?.(null);
+        return;
+      }
+      if (hit.type === 'suspect') {
+        stateRef.current.pinnedNode = null;
+        setPinnedId(null);
+        clickRef.current?.(hit.node);
+        return;
+      }
+      const nextPin = stateRef.current.pinnedNode === hit.node.id ? null : hit.node.id;
+      stateRef.current.pinnedNode = nextPin;
+      setPinnedId(nextPin);
+      clickRef.current?.(hit.node);
     };
 
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerleave', onPointerLeave);
     renderer.domElement.addEventListener('click', onClick);
@@ -674,9 +1381,6 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     const resize = () => {
       const width = mount.clientWidth || 1;
       const height = mount.clientHeight || 1;
-      // updateStyle must stay true: with false the canvas keeps its
-      // pixel-ratio-scaled attribute size in CSS pixels (2x the container on
-      // retina), overflows the panel and clips the right side of the graph.
       renderer.setSize(width, height);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       camera.aspect = width / height;
@@ -687,127 +1391,245 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     observer.observe(mount);
 
     let frame = 0;
-    if (!clockRef.current) clockRef.current = new THREE.Clock();
-    // Scale stagger window with node count: 20 nodes finish in 1.2s, 1000 in
-    // 2.4s. Caps the worst-case visual dump while keeping small graphs snappy.
-    const formDuration = Math.min(2.4, 1.2 + Math.log2(Math.max(nodeCount, 2)) * 0.18);
-    // Zoom-aware label visibility: hide labels when the camera is too far for
-    // them to be readable (proxy: camera distance from origin in world units).
-    const showLabelsAt = (distance: number) => {
-      if (distance < LABEL_FULL_ZOOM) return 1;          // full label
-      if (distance > LABEL_HIDE_ZOOM) return 0;         // hidden
-      return 1 - (distance - LABEL_FULL_ZOOM) / (LABEL_HIDE_ZOOM - LABEL_FULL_ZOOM);
-    };
+    const clock = new THREE.Clock();
+
     const animate = () => {
       frame = requestAnimationFrame(animate);
-      const t = clockRef.current!.getElapsedTime();
-      const hoveredId = stateRef.current.hovered;
-      const selectedId = stateRef.current.selected;
+      const t = clock.getElapsedTime();
+      const hoveredNodeId = stateRef.current.hoveredNode;
+      const hoveredEdgeId = stateRef.current.hoveredEdge;
+      const pinnedNodeId = stateRef.current.pinnedNode;
+      const hoveredEdgeObj = hoveredEdgeId ? edgeById.get(hoveredEdgeId) ?? null : null;
 
-      // Path-focus dim factor (fades 1 → NON_PATH_MIN over FOCUS_START..FOCUS_END,
-      // or snaps immediately when the user clicks Path / Full manually).
-      const focusActive = pathModeRef.current && hasPathRef.current;
-      const focusT = instantModeRef.current
-        ? 1
-        : Math.max(0, Math.min(1, (t - FOCUS_START) / (FOCUS_END - FOCUS_START)));
-      const camDist = camera.position.length();
-      const labelVisibility = labelsRef.current ? showLabelsAt(camDist) : 0;
+      // B4: Hovering the TARGET leaves the graph calm (no edge highlight, no dimming).
+      // Hovering any OTHER node highlights only its edges and dims everything else to ~8%.
+      // Clicking a non-target node pins its highlight until empty canvas is clicked.
+      const hoveredIsTarget = hoveredNodeId !== null && hoveredNodeId === rootId;
+      const focusNodeId = (!hoveredIsTarget && hoveredNodeId)
+        ? hoveredNodeId
+        : pinnedNodeId;
+      const hasFocus = Boolean(focusNodeId || hoveredEdgeObj);
 
       for (const entry of nodeEntries) {
-        // Formation: each node pops in over 0.45s, staggered by appearOrder
-        const startT = entry.appearOrder * formDuration;
-        const localT = Math.max(0, Math.min(1, (t - startT) / 0.45));
-        const reveal = Math.max(0, easeOutBack(localT));
-
-        if (entry.type !== 'suspect') {
-          entry.shape.position.x = entry.base.x + Math.sin(t * 0.45 + entry.seed) * 0.035;
-          entry.shape.position.y = entry.base.y + Math.cos(t * 0.35 + entry.seed * 1.3) * 0.035;
+        const isActive = hoveredNodeId === entry.node.id
+          || pinnedNodeId === entry.node.id
+          || (hoveredEdgeObj != null && (hoveredEdgeObj.source === entry.node.id || hoveredEdgeObj.target === entry.node.id));
+        if (isActive !== entry.active) {
+          entry.active = isActive;
+          const pair = shapes[entry.shapeKey] ?? shapes.unknown;
+          entry.shape.material.map = pair[isActive ? 1 : 0];
         }
-        entry.label.position.set(entry.shape.position.x, entry.shape.position.y + entry.labelOffsetY, entry.shape.position.z);
 
-        const active = hoveredId === entry.node.id || selectedId === entry.node.id;
-        if (active !== entry.active) {
-          entry.active = active;
-          entry.shape.material.map = shapes[entry.type][active ? 1 : 0];
-        }
-        // Suspect (root) gets a static 1.25x scale boost so it always stands
-        // out from its neighbours — visual hierarchy.
-        const rootBoost = entry.type === 'suspect' ? 1.25 : 1;
-        const s = entry.width * reveal * (active ? 1.18 : 1) * rootBoost;
+        const scaleBoost = isActive ? 1.15 : 1.0;
+        const s = entry.width * scaleBoost;
         entry.shape.scale.set(s, s, 1);
 
-        // Path-focus opacity: non-path nodes dim down to NON_PATH_MIN during focus phase
-        const focusFactor = focusActive
-          ? (entry.onPath ? 1 : Math.max(NON_PATH_MIN, 1 - focusT * (1 - NON_PATH_MIN)))
-          : 1;
-
-        let hoverOpacity = 1;
-        if (hoveredId) {
-          const near = hoveredId === entry.node.id || neighbors.get(hoveredId)?.has(entry.node.id);
-          hoverOpacity = near ? 1 : 0.22;
+        let opacity = entry.baseOpacity;
+        if (focusNodeId) {
+          const isRelated = focusNodeId === entry.node.id
+            || Boolean(neighbors.get(focusNodeId)?.has(entry.node.id));
+          opacity = isRelated ? 1.0 : 0.08;
+        } else if (hoveredEdgeObj) {
+          const isEndpoint = hoveredEdgeObj.source === entry.node.id || hoveredEdgeObj.target === entry.node.id;
+          opacity = isEndpoint ? 1.0 : 0.08;
         }
-
-        const opacity = reveal * focusFactor * hoverOpacity;
         entry.shape.material.opacity = opacity;
-        entry.label.material.opacity = opacity * 0.9 * labelVisibility;
-        // Once opacity has fully faded (focus complete AND off-path), skip rendering entirely.
-        // Opacity alone leaves ghost rings on some GPUs; this guarantees they're gone.
-        const hidden = focusActive && !entry.onPath && focusT >= 1 && opacity <= 0.01;
-        entry.shape.visible = !hidden;
-        entry.label.visible = labelVisibility > 0.05 && reveal > 0.1 && !hidden;
 
         if (entry.pulse) {
           entry.pulse.position.copy(entry.shape.position);
-          const phase = (t * 0.45 + (entry.seed % 10) * 0.13) % 1;
-          const ps = entry.width * reveal * (1.05 + phase * 1.2);
+          const phase = (t * 0.45) % 1;
+          const ps = entry.width * (1.06 + phase * 0.72);
           entry.pulse.scale.set(ps, ps, 1);
-          entry.pulse.material.opacity = 0.5 * (1 - phase) * reveal * focusFactor;
-          entry.pulse.visible = !hidden;
+          entry.pulse.material.opacity = 0.48 * (1 - phase) * (opacity < 0.2 ? 0.15 : 1);
         }
       }
 
-      edgeEntries.forEach((edge, index) => {
-        const startT = edge.appearOrder * formDuration;
-        const localT = Math.max(0, Math.min(1, (t - startT) / 0.5));
-        const reveal = easeOutCubic(localT);
-        const focusFactor = focusActive
-          ? (edge.onPath ? 1 : Math.max(NON_PATH_EDGE_MIN, 1 - focusT * (1 - NON_PATH_EDGE_MIN)))
-          : 1;
+      // Update edges & single InstancedMesh arrowheads
+      let arrowDirty = false;
+      for (const ee of edgeEntries) {
+        const isHot = hoveredEdgeObj
+          ? hoveredEdgeObj.edge.id === ee.edge.id
+          : focusNodeId
+            ? (focusNodeId === ee.source || focusNodeId === ee.target)
+            : false;
 
-        const hot = hoveredId === edge.source || hoveredId === edge.target;
-        edge.material.color.set(hot ? '#f5a524' : edge.baseColor);
-        // Edges are visually subtler at default zoom and pop when hovered —
-        // prevents the "everything connects to everything" black-hole look
-        // when there are hundreds of edges. `edgeFactor` additionally dims
-        // edges proportional to graph size.
-        const baseOpacity = hot ? 0.78 : hoveredId ? 0.12 : 0.32;
-        const edgeOpacity = baseOpacity * edgeFactor * reveal * focusFactor;
-        edge.material.opacity = edgeOpacity;
-        // Skip rendering off-path edges once focus completes
-        const edgeHidden = focusActive && !edge.onPath && focusT >= 1 && edgeOpacity <= 0.01;
-        edge.material.visible = !edgeHidden;
-      });
+        const showArrow = isHot || (!hasFocus && ee.emphasizedByDefault);
+
+        if (ee.ribbon && ee.ribbonMaterial) {
+          ee.ribbonMaterial.color.copy(ee.directionColor);
+          if (isHot) {
+            ee.ribbonMaterial.opacity = 0.96;
+          } else if (hasFocus) {
+            ee.ribbonMaterial.opacity = 0.08;
+          } else {
+            ee.ribbonMaterial.opacity = ee.onPath ? 0.88 : 0.72;
+          }
+        } else if (ee.line && ee.lineMaterial) {
+          if (ee.outsideWindow) {
+            ee.lineMaterial.color.copy(ee.directionColor); // stays green dashed
+            ee.lineMaterial.opacity = isHot ? 0.98 : hasFocus ? 0.08 : 0.85;
+          } else if (isHot) {
+            ee.lineMaterial.color.copy(ee.directionColor);
+            ee.lineMaterial.opacity = 0.95;
+          } else if (hasFocus) {
+            ee.lineMaterial.color.copy(ee.quietColor);
+            ee.lineMaterial.opacity = 0.06;
+          } else {
+            ee.lineMaterial.color.copy(ee.quietColor);
+            ee.lineMaterial.opacity = 0.15;
+          }
+        }
+
+        if (showArrow) {
+          const s = ee.arrowScale * (isHot ? 1.18 : 1.0);
+          tempScaleVec.set(s, s, s);
+          tempMatrix.compose(ee.arrowPos, ee.arrowQuat, tempScaleVec);
+          arrowInstanced.setMatrixAt(ee.idx, tempMatrix);
+          arrowInstanced.setColorAt(ee.idx, ee.directionColor);
+          arrowDirty = true;
+        } else {
+          arrowInstanced.setMatrixAt(ee.idx, zeroMat);
+          arrowDirty = true;
+        }
+      }
+
+      if (arrowDirty) {
+        arrowInstanced.instanceMatrix.needsUpdate = true;
+        if (arrowInstanced.instanceColor) arrowInstanced.instanceColor.needsUpdate = true;
+      }
 
       controls.update();
       renderer.render(scene, camera);
+
+      // B5: Update 2D HTML permanent labels with fast AABB collision avoidance
+      // Seed placedRects with every key node's sphere bounding box so NO label
+      // ever covers a sphere (keeping Binance's bank icon & threat icons unobstructed).
+      const rectW = mount.clientWidth || 1;
+      const rectH = mount.clientHeight || 1;
+      const camDist = camera.position.distanceTo(controls.target) || initialDistance;
+      const pxPerWorld = rectH / (2 * camDist * Math.tan((45 * Math.PI) / 360));
+      const placedRects: Array<{ l: number; t: number; r: number; b: number }> = [];
+      const sphereRadiusPx = new Map<string, number>();
+
+      for (const spec of permanentLabels) {
+        const entry = nodeEntryById.get(spec.nodeId);
+        if (!entry) continue;
+        const sp = projectToScreen(entry.shape.position, rectW, rectH);
+        const sr = Math.max(13, entry.width * 0.42 * pxPerWorld);
+        sphereRadiusPx.set(spec.nodeId, sr);
+        placedRects.push({ l: sp.x - sr, t: sp.y - sr, r: sp.x + sr, b: sp.y + sr });
+      }
+
+      const rootScreen = rootNode && nodeEntryById.has(rootNode.id)
+        ? projectToScreen(nodeEntryById.get(rootNode.id)!.shape.position, rectW, rectH)
+        : { x: rectW / 2, y: rectH / 2 };
+
+      const showPermLabels = isPath || labelsRef.current;
+
+      for (const spec of permanentLabels) {
+        const el = labelRefs.current[spec.nodeId];
+        if (!el) continue;
+        const entry = nodeEntryById.get(spec.nodeId);
+        if (!entry || !showPermLabels) {
+          el.style.opacity = '0';
+          continue;
+        }
+
+        const sp = projectToScreen(entry.shape.position, rectW, rectH);
+        el.dataset.sx = String(Math.round(sp.x));
+        el.dataset.sy = String(Math.round(sp.y));
+        const w = el.offsetWidth || 88;
+        const h = el.offsetHeight || 22;
+        const sr = sphereRadiusPx.get(spec.nodeId) ?? 18;
+
+        // Place outside the sphere's projected radius so icon stays 100% visible
+        let bx = sp.x - w / 2;
+        let by = sp.y + sr + 8;
+        if (isPath) {
+          bx = sp.x - w / 2;
+          by = sp.y + sr + 14;
+        } else if (entry.type === 'suspect') {
+          bx = sp.x - w / 2;
+          by = sp.y + sr + 10;
+        } else if (entry.type === 'vasp') {
+          bx = sp.x + sr + 10;
+          by = sp.y - h / 2;
+        } else {
+          const dx = sp.x - rootScreen.x;
+          const dy = sp.y - rootScreen.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          const ux = dx / dist;
+          const uy = dy / dist;
+          bx = sp.x + ux * (sr + w * 0.42 + 8) - w / 2;
+          by = sp.y + uy * (sr + h * 0.7 + 8) - h / 2;
+        }
+
+        // Collision avoidance against all spheres and higher-priority labels
+        const collides = (l: number, top: number) =>
+          placedRects.some(rc => !(l + w + 4 < rc.l || l - 4 > rc.r || top + h + 3 < rc.t || top - 3 > rc.b));
+
+        let placed = false;
+        const offsets = [
+          [0, 0],
+          [0, 16], [0, -16],
+          [18, 0], [-18, 0],
+          [0, 32], [0, -32],
+          [26, 18], [-26, 18],
+          [26, -18], [-26, -18],
+          [0, 48], [0, -48],
+        ];
+        let fx = bx, fy = by;
+        for (const [ox, oy] of offsets) {
+          const cx = Math.max(8, Math.min(rectW - w - 8, bx + ox));
+          const cy = Math.max(8, Math.min(rectH - h - 8, by + oy));
+          if (!collides(cx, cy)) {
+            fx = cx;
+            fy = cy;
+            placed = true;
+            break;
+          }
+        }
+
+        const nodeOpacity = entry.shape.material.opacity;
+        if (!placed && !isPath && spec.priority >= 4) {
+          el.style.opacity = '0';
+          continue;
+        }
+        placedRects.push({ l: fx, t: fy, r: fx + w, b: fy + h });
+        el.style.transform = `translate3d(${Math.round(fx)}px, ${Math.round(fy)}px, 0)`;
+        el.style.opacity = String(nodeOpacity < 0.2 ? 0.12 : 0.96);
+      }
+
+      // B6: Position Path View edge label directly above the path midpoint
+      if (isPath && pathEdgeLabelRef.current && edgeEntries.length > 0) {
+        const pe = edgeEntries[0];
+        const midScreen = projectToScreen(pe.arrowPos, rectW, rectH);
+        const el = pathEdgeLabelRef.current;
+        const lw = el.offsetWidth || 220;
+        const lh = el.offsetHeight || 26;
+        el.style.transform = `translate3d(${Math.round(midScreen.x - lw / 2)}px, ${Math.round(midScreen.y - lh - 22)}px, 0)`;
+        el.style.opacity = '1';
+      }
     };
     animate();
 
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
       renderer.domElement.removeEventListener('click', onClick);
       controls.dispose();
       grid.dispose();
+      arrowInstanced.dispose();
       disposables.forEach(resource => resource.dispose());
       renderer.dispose();
       cameraRef.current = null;
       controlsRef.current = null;
       if (renderer.domElement.parentElement === mount) mount.removeChild(renderer.domElement);
     };
-  }, [nodes, edges, layout]);
+  }, [activeGraph, layout, permanentLabels, pathMeta]);
 
   const zoom = (factor: number) => {
     const cam = cameraRef.current, controls = controlsRef.current;
@@ -815,58 +1637,135 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
     cam.position.sub(controls.target).multiplyScalar(factor).add(controls.target);
     controls.update();
   };
-  const fitCamera = (targetPathOnly: boolean) => {
+
+  const resetView = () => {
     const cam = cameraRef.current, controls = controlsRef.current;
     if (!cam || !controls) return;
-    const positions = layout === 'radial' ? radialPositions(nodes, edges) : null;
-    const subset = targetPathOnly ? nodes.filter(n => n.data?.onPath) : nodes;
-    const fitNodes = subset.length > 0 ? subset : nodes;
-    const bounds = nodeBounds(fitNodes, positions);
-    const aspect = cam.aspect || 1;
-    const dist = cameraDistanceFor(bounds, aspect);
-    // Center camera on the subset's midpoint when viewing Path mode
-    let cx = 0, cy = 0;
-    if (targetPathOnly && fitNodes.length > 0) {
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (const n of fitNodes) {
-        const p = positions?.get(n.id) ?? forcePosition(n);
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
-      }
-      if (Number.isFinite(minX)) {
-        cx = (minX + maxX) / 2;
-        cy = (minY + maxY) / 2;
-      }
-    }
-    cam.position.set(cx, cy, dist);
-    controls.target.set(cx, cy, 0);
-    cam.lookAt(cx, cy, 0);
+    const positions = layoutPositionsRef.current;
+    const bounds = nodeBounds(activeGraph.nodes, positions, activeGraph.isPath ? 2.6 : 1.75);
+    const dist = cameraDistanceFor(bounds, cam.aspect || 1, activeGraph.isPath ? 1.24 : 1.15);
+    cam.position.set(0, 0, dist);
+    controls.target.set(0, 0, 0);
+    cam.lookAt(0, 0, 0);
     controls.update();
   };
-  const resetView = () => fitCamera(pathMode && hasPath);
 
-  const switchMode = (toPath: boolean) => {
-    if (toPath && !hasPath) return;
-    instantModeRef.current = true;
-    pathModeRef.current = toPath;
-    setPathMode(toPath);
-    fitCamera(toPath);
-  };
-
-  const hovered = hover?.node;
-  const type = hovered ? typeOf(hovered) : 'unknown';
-  const color = COLORS[type] ?? COLORS.unknown;
+  const hovered = hoverNode?.node;
+  const hoveredType = hovered ? typeOf(hovered) : 'unknown';
+  const hoveredColor = COLORS[hoveredType] ?? COLORS.unknown;
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', minHeight: 400 }}>
+    <div style={{ position: 'relative', width: '100%', height: '100%', minHeight: 400, overflow: 'hidden' }}>
       <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
 
-      <div style={{ position: 'absolute', left: 12, top: 12, display: 'flex', gap: 4, padding: 4, background: 'rgba(15,19,23,.9)', border: '1px solid var(--line)', borderRadius: 5 }}>
+      {/* B5: 2D HTML Permanent Label Overlay (Target, Threats, VASPs only; collision-avoided) */}
+      <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: 2 }}>
+        {permanentLabels.map(spec => {
+          const borderColor = spec.tone === 'target'
+            ? 'rgba(245,165,36,0.55)'
+            : spec.tone === 'vasp'
+              ? 'rgba(34,211,138,0.55)'
+              : 'rgba(239,68,68,0.5)';
+          const textColor = spec.tone === 'target'
+            ? '#fde68a'
+            : spec.tone === 'vasp'
+              ? '#86efac'
+              : '#fca5a5';
+          return (
+            <div
+              key={spec.nodeId}
+              ref={el => { labelRefs.current[spec.nodeId] = el; }}
+              data-label-node={spec.nodeId}
+              className="mono"
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                opacity: 0,
+                padding: spec.subText ? '4px 9px' : '2px 7px',
+                borderRadius: 4,
+                background: 'rgba(10,14,18,0.88)',
+                border: `1px solid ${borderColor}`,
+                color: textColor,
+                fontSize: spec.subText ? 11 : 10,
+                fontWeight: 600,
+                whiteSpace: 'nowrap',
+                lineHeight: 1.25,
+                textAlign: 'center',
+                boxShadow: '0 2px 8px rgba(0,0,0,0.45)',
+              }}
+            >
+              <div>{spec.text}</div>
+              {spec.subText && (
+                <div style={{ fontSize: 9, color: '#94a3b8', fontWeight: 400, marginTop: 1 }}>{spec.subText}</div>
+              )}
+            </div>
+          );
+        })}
+
+        {/* B6: Path View Edge Label */}
+        {pathBanner && (
+          <div
+            ref={pathEdgeLabelRef}
+            className="mono"
+            data-testid="path-edge-label"
+            style={{
+              position: 'absolute',
+              left: 0,
+              top: 0,
+              opacity: 0,
+              padding: '4px 10px',
+              borderRadius: 5,
+              background: 'rgba(10,16,20,0.94)',
+              border: `1px solid ${pathBanner.outsideWindow ? 'rgba(34,211,138,0.6)' : 'rgba(34,211,138,0.55)'}`,
+              color: '#86efac',
+              fontSize: 11,
+              fontWeight: 600,
+              whiteSpace: 'nowrap',
+              boxShadow: '0 4px 14px rgba(0,0,0,0.45)',
+            }}
+          >
+            {pathBanner.edgeLabel}
+          </div>
+        )}
+      </div>
+
+      {/* B6: Path View Narrative Caption */}
+      {pathBanner && (
+        <div
+          data-testid="path-caption"
+          style={{
+            position: 'absolute',
+            left: '50%',
+            bottom: 78,
+            transform: 'translateX(-50%)',
+            padding: '8px 14px',
+            borderRadius: 6,
+            background: 'rgba(15,19,23,0.92)',
+            border: '1px solid var(--line-strong)',
+            color: '#e2e8f0',
+            fontSize: 12,
+            textAlign: 'center',
+            pointerEvents: 'none',
+            zIndex: 3,
+            maxWidth: 'calc(100% - 40px)',
+          }}
+        >
+          <div>{pathBanner.caption}</div>
+          {pathBanner.outsideWindow && (
+            <div className="mono" style={{ marginTop: 4, fontSize: 10, color: '#f5a524' }}>
+              Outside selected {pathBanner.timeframeLabel || 'time'} window{pathBanner.dateStr ? ` (${pathBanner.dateStr})` : ''}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Top-Left Controls */}
+      <div style={{ position: 'absolute', left: 12, top: 12, display: 'flex', alignItems: 'center', gap: 4, padding: 4, background: 'rgba(15,19,23,.92)', border: '1px solid var(--line)', borderRadius: 5, zIndex: 4 }}>
         <button
+          data-testid="btn-path"
           className={`mini-button ${pathMode && hasPath ? 'active' : ''}`}
-          onClick={() => switchMode(true)}
+          onClick={() => hasPath && setPathMode(true)}
           disabled={!hasPath}
           title={hasPath ? 'Focus on VASP attribution path' : 'No VASP attribution path found'}
           style={!hasPath ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
@@ -874,57 +1773,200 @@ export default function GraphCanvas({ nodes, edges, layout = 'force', showLabels
           Path
         </button>
         <button
+          data-testid="btn-full"
           className={`mini-button ${!(pathMode && hasPath) ? 'active' : ''}`}
-          onClick={() => switchMode(false)}
-          title="Show full traced wallet network"
+          onClick={() => setPathMode(false)}
+          title="Show traced wallet network"
         >
           Full
-        </button>
-        <button
-          className="mini-button"
-          aria-label="Replay intro animation"
-          title="Replay intro animation"
-          onClick={() => { instantModeRef.current = false; setReplayNonce(n => n + 1); }}
-        >
-          ↻
         </button>
         <button className="mini-button" aria-label="Zoom in" onClick={() => zoom(0.78)}>+</button>
         <button className="mini-button" aria-label="Zoom out" onClick={() => zoom(1.28)}>−</button>
         <button className="mini-button" aria-label="Reset view" onClick={resetView}>⌖</button>
+        {pinnedId && (
+          <button
+            className="mini-button"
+            onClick={() => {
+              stateRef.current.pinnedNode = null;
+              setPinnedId(null);
+              clickRef.current?.(null);
+            }}
+            title="Clear pinned highlight"
+            style={{ color: '#f5a524', borderColor: 'rgba(245,165,36,0.45)' }}
+          >
+            Unpin
+          </button>
+        )}
       </div>
 
-      <div style={{ position: 'absolute', left: 12, bottom: 14, display: 'flex', gap: 12, alignItems: 'center', padding: '7px 10px', background: 'rgba(15,19,23,.92)', border: '1px solid var(--line)', borderRadius: 5, fontSize: 10, color: 'var(--ink-2)' }}>
-        <span><i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: '#f5a524', marginRight: 5, verticalAlign: 'middle' }} />Target</span>
-        <span><i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: '#0a0d10', border: '1.5px solid #7a8794', marginRight: 5, verticalAlign: 'middle' }} />Wallet</span>
-        <span><i style={{ display: 'inline-block', width: 8, height: 8, background: '#0a0d10', border: '1.5px solid #ef4c4c', transform: 'rotate(45deg)', marginRight: 5, verticalAlign: 'middle' }} />Threat / Mixer</span>
-        <span><i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 2, background: '#0a0d10', border: '1.5px solid #22d38a', marginRight: 5, verticalAlign: 'middle' }} />VASP</span>
+      {/* B8: Compact Two-Row Legend matching actual glossy spheres and edges */}
+      <div
+        data-testid="graph-legend"
+        style={{
+          position: 'absolute',
+          left: 12,
+          bottom: 12,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 5,
+          padding: '7px 11px',
+          background: 'rgba(15,19,23,.92)',
+          border: '1px solid var(--line)',
+          borderRadius: 5,
+          fontSize: 10,
+          color: 'var(--ink-2)',
+          maxWidth: 'calc(100% - 24px)',
+          zIndex: 4,
+        }}
+      >
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+          <span className="mono" style={{ color: 'var(--ink-3)', fontWeight: 600 }}>Nodes:</span>
+          <span>
+            <i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: 'radial-gradient(circle at 30% 30%, #fde68a, #f5a524 60%, #92540a)', marginRight: 5, verticalAlign: 'middle' }} />
+            Target
+          </span>
+          <span>
+            <i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: 'radial-gradient(circle at 30% 30%, #fde68a, #f5a524 60%, #92540a)', boxShadow: '0 0 0 2px #ef4444', marginRight: 6, verticalAlign: 'middle' }} />
+            Sanctioned target
+          </span>
+          <span>
+            <i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: 'radial-gradient(circle at 30% 30%, #fca5a5, #ef4444 60%, #7f1d1d)', boxShadow: '0 0 6px rgba(239,68,68,0.65)', marginRight: 5, verticalAlign: 'middle' }} />
+            Threat / Mixer
+          </span>
+          <span>
+            <i style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: 'radial-gradient(circle at 30% 30%, #86efac, #22d38a 60%, #0d6641)', boxShadow: '0 0 6px rgba(34,211,138,0.65)', marginRight: 5, verticalAlign: 'middle' }} />
+            VASP
+          </span>
+          <span>
+            <i style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: 'radial-gradient(circle at 30% 30%, #8b98a5, #5b6673 65%, #333b44)', opacity: 0.72, marginRight: 5, verticalAlign: 'middle' }} />
+            Wallet
+          </span>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+          <span className="mono" style={{ color: 'var(--ink-3)', fontWeight: 600 }}>Edges:</span>
+          <span style={{ color: '#f5a524' }}>━▸ Outgoing</span>
+          <span style={{ color: '#5b8def' }}>━▸ Incoming</span>
+          <span style={{ color: '#22d38a' }}>━▸ Attribution</span>
+          <span style={{ color: '#22d38a' }}>╌▸ Outside window</span>
+          <span style={{ color: '#7a8794' }}>── Other flows</span>
+        </div>
       </div>
 
-      {hovered && hover && (() => {
+      {/* Node Tooltip */}
+      {hovered && hoverNode && (() => {
         const nodeRisk = hovered.data?.risk;
         const riskTone = nodeRisk === undefined
           ? '#7a8794'
           : nodeRisk >= 80 ? '#ff4050' : nodeRisk >= 60 ? '#f5a524' : nodeRisk >= 40 ? '#eab308' : '#22d38a';
-        const badgeColor = hovered.data?.isSanctioned ? '#ff4050' : color;
+        const badgeColor = hovered.data?.isSanctioned ? '#ef4444' : hoveredColor;
         return (
-          <div style={{ position: 'absolute', left: hover.x + 14, top: hover.y + 14, width: 230, padding: 10, color: '#e6ebf1', background: 'rgba(15,19,23,.97)', border: `1px solid ${hovered.data?.isSanctioned ? 'rgba(255,64,80,.6)' : '#2d3844'}`, borderRadius: 5, fontSize: 11, pointerEvents: 'none', zIndex: 5 }}>
+          <div
+            data-testid="node-tooltip"
+            style={{
+              position: 'absolute',
+              left: hoverNode.x,
+              top: hoverNode.y,
+              width: 236,
+              padding: 10,
+              color: '#e6ebf1',
+              background: 'rgba(15,19,23,.97)',
+              border: `1px solid ${hovered.data?.isSanctioned ? 'rgba(239,68,68,.65)' : '#2d3844'}`,
+              borderRadius: 5,
+              fontSize: 11,
+              pointerEvents: 'none',
+              zIndex: 6,
+            }}
+          >
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: badgeColor, letterSpacing: '.08em' }}>
               <span style={{ width: 7, height: 7, borderRadius: '50%', background: badgeColor, display: 'inline-block' }} />
-              {hovered.data?.isSanctioned ? (hovered.data?.sanctionType ? `THREAT · ${hovered.data.sanctionType.toUpperCase()}` : 'SANCTIONED / EXPLOITER') : type.toUpperCase()}
+              {hovered.data?.isSanctioned
+                ? (hovered.data?.sanctionType ? `THREAT · ${hovered.data.sanctionType.toUpperCase()}` : 'SANCTIONED / EXPLOITER')
+                : hoveredType === 'intermediary' ? 'WALLET' : hoveredType.toUpperCase()}
             </div>
             {hovered.data?.entityName && (
               <div style={{ marginTop: 4, fontWeight: 600, color: '#f3f6fa', fontSize: 11 }}>{hovered.data.entityName}</div>
             )}
-            <div className="mono" style={{ margin: '6px 0', color: '#b6c0cc', fontSize: 10, overflowWrap: 'anywhere' }}>{hovered.data?.address || hovered.data?.label || hovered.id}</div>
+            <div className="mono" style={{ margin: '6px 0', color: '#b6c0cc', fontSize: 10, overflowWrap: 'anywhere' }}>
+              {hovered.data?.address || hovered.data?.label || hovered.id}
+            </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span>Risk score</span>
               <strong style={{ color: riskTone }}>{nodeRisk !== undefined ? `${nodeRisk}/100` : 'Unscored'}</strong>
             </div>
-            {hovered.data?.confidence !== undefined && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Attribution conf.</span><strong>{hovered.data.confidence}%</strong></div>}
+            {hovered.data?.confidence !== undefined && (
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Attribution conf.</span>
+                <strong>{hovered.data.confidence}%</strong>
+              </div>
+            )}
             {hovered.data?.balance !== undefined && (
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span>Balance</span>
                 <strong>{Number(hovered.data.balance).toFixed(4)} ETH</strong>
+              </div>
+            )}
+            {(hovered.data?.totalFlow ?? 0) > 0 && hoveredType !== 'suspect' && (
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Linked volume</span>
+                <strong className="mono">{Number(hovered.data.totalFlow).toFixed(4)} ETH</strong>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Edge Tooltip */}
+      {hoverEdge && !hovered && (() => {
+        const e = hoverEdge.edge;
+        const tag = e.onPath
+          ? 'ATTRIBUTION PATH'
+          : e.direction === 'outgoing'
+            ? 'OUTGOING FLOW'
+            : e.direction === 'incoming'
+              ? 'INCOMING FLOW'
+              : 'TRANSFER';
+        const tagColor = e.onPath
+          ? '#22d38a'
+          : e.direction === 'outgoing'
+            ? '#f5a524'
+            : e.direction === 'incoming'
+              ? '#5b8def'
+              : '#9aa7b4';
+        return (
+          <div
+            data-testid="edge-tooltip"
+            style={{
+              position: 'absolute',
+              left: hoverEdge.x,
+              top: hoverEdge.y,
+              width: 236,
+              padding: 10,
+              color: '#e6ebf1',
+              background: 'rgba(15,19,23,.97)',
+              border: `1px solid ${e.outsideWindow ? 'rgba(34,211,138,.55)' : '#2d3844'}`,
+              borderRadius: 5,
+              fontSize: 11,
+              pointerEvents: 'none',
+              zIndex: 6,
+            }}
+          >
+            <div style={{ fontWeight: 700, color: tagColor, letterSpacing: '.08em', fontSize: 10 }}>
+              {tag}
+            </div>
+            <div className="mono" style={{ margin: '6px 0', color: '#cbd5e1', fontSize: 10 }}>
+              {hoverEdge.sourceLabel} → {hoverEdge.targetLabel}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
+              <span style={{ color: '#9aa7b4' }}>Transactions</span>
+              <strong className="mono">{e.txCount ?? 1}</strong>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: '#9aa7b4' }}>Total value</span>
+              <strong className="mono">{Number(e.totalValue ?? 0).toFixed(4)} {e.asset || 'ETH'}</strong>
+            </div>
+            {e.outsideWindow && (
+              <div className="mono" style={{ marginTop: 6, color: '#f5a524', fontSize: 10 }}>
+                Outside selected time window
               </div>
             )}
           </div>

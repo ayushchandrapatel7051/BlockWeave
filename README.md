@@ -366,15 +366,16 @@ Multi-factor risk assessment (0-100 scale):
 
 | Factor | Score |
 |--------|-------|
-| Direct match to sanctioned address | +90 |
-| 1-hop from sanctioned address | +70 |
-| Darknet marketplace association | +80 |
-| Known ransomware wallet | +90 |
-| Mixer/tumbler usage detected | +40 |
-| High-frequency trading pattern | +20 |
-| Cross-chain bridge activity | +15 |
-| Privacy coin conversion | +25 |
-| Obfuscation tactics detected | +30 |
+| Direct match to OFAC / exploit / terrorism address | +95 |
+| 1-hop exposure to sanctioned / high-risk addresses | +40 to +55 |
+| Darknet marketplace / mixer direct sanction | +85 |
+| Known ransomware / drainer wallet | +90 |
+| Direct privacy mixer contract usage (e.g. Tornado Cash) | +40 to +65 |
+| Mixer exposure (2-hop, bounded top-25 outgoing scan) | +20 to +30 |
+| Sanctioned exposure (2-hop, bounded top-25 outgoing scan) | +15 to +25 |
+| High-risk non-KYC swapper / laundering bridge | +15 to +30 |
+| Rapid balance depletion / high-value dispersal | +15 to +25 |
+| High-frequency / structuring / rapid movement | +10 to +20 |
 
 **Risk Levels:**
 - **Low**: 0-30

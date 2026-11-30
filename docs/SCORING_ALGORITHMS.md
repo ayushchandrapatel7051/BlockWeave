@@ -287,7 +287,8 @@ can never override it.
 
 ```python
 # Layer 1 — deterministic intelligence (authoritative)
-deterministic_score = min(100, sum(rule_factors + sanctions_factor))
+raw_deterministic_score = sum(rule_factors + sanctions_factor)
+deterministic_score = min(100, raw_deterministic_score)  # capped to [0, 100] before ML blend; raw_factor_sum/clipped retained for display
 
 # Layer 2 — behavioral signal (bounded, adaptive)
 #   signal ∈ [0, 1]   strength of the confident behavioral finding
@@ -323,41 +324,50 @@ Direct match or connection to sanctioned entities:
 | Sanction Type | Score | Severity |
 |---------------|-------|----------|
 | Terrorism | +95 | Critical |
-| OFAC (US Treasury) | +90 | Critical |
-| Ransomware | +90 | Critical |
+| OFAC (US Treasury) | +95 | Critical |
+| Exploit / Hack | +95 | Critical |
+| Drainer / Ransomware | +90 | Critical |
 | UN Sanctions | +85 | Critical |
-| Darknet marketplace | +85 | Critical |
+| Darknet marketplace / Mixer | +85 | Critical |
 | EU Sanctions | +80 | Critical |
 | Fraud | +70 | High |
-| Generic sanction | +80 | Critical |
+| Default / Generic sanction | +85 | Critical |
 
-**1-hop from sanctioned:** Score reduced by 20 points
+**1-hop exposure to sanctioned/high-risk addresses:** `+40` base + `+5` per additional flagged counterparty (capped at `+55`).
 
 **Code:**
 ```python
 severity_map = {
+    "OFAC": 95,
     "terrorism": 95,
-    "OFAC": 90,
+    "exploit": 95,
+    "hack": 95,
+    "drainer": 90,
     "ransomware": 90,
-    "UN": 85,
     "darknet": 85,
+    "mixer": 85,
+    "UN": 85,
     "EU": 80,
-    "fraud": 70
+    "fraud": 70,
 }
 
-score = severity_map.get(sanctioned.sanction_type, 80)
+score = severity_map.get(sanctioned.sanction_type, 85)
 ```
 
-#### 2. Mixer/Tumbler Usage
+#### 2. Mixer/Tumbler Usage (1-Hop Direct & Bounded 2-Hop Exposure)
 
-**Maximum Score:** 30
+**1-Hop Direct Mixer Contract Usage (`mixer_usage`):** `+40` base + `+5` per mixer transaction, capped at `+65` (e.g. direct deposits/interactions with Tornado Cash ETH/ERC-20 pools, Router, Proxy, or Railgun).
 
-Usage of privacy-enhancing services:
+**Bounded 2-Hop Exposure Scan (`src/risk/hop2_scanner.py`):** Because `TransactionTracer` stops early once the nearest VASP is found at hop 1, a separate bounded risk scanner expands only the top-`N` outgoing counterparties by ETH value (default `RISK_HOP2_TOP_N = 25`, verified VASPs skipped, rate-limited, cached in Redis for 24h) and emits lower-weighted 2-hop factors:
 
-| Mixer Usage | Score | Severity |
-|-------------|-------|----------|
-| 1-2 mixer transactions | +15 | Medium |
-| 3-5 mixer transactions | +18-24 | Medium-High |
+| 2-Hop Exposure Factor | Base | Increment | Cap | Severity |
+|-----------------------|------|-----------|-----|----------|
+| **Mixer exposure (2-hop)** (`mixer_exposure_2hop`) | +20 | +3 per additional dispersal address | +30 | Medium / High (≥25) |
+| **Sanctioned exposure (2-hop)** (`sanctioned_exposure_2hop`) | +15 | +3 per additional unique hop-2 sanctioned address | +25 | Medium |
+
+> **Scope note:** The hop-2 scan ranks outgoing counterparties by native ETH value only, so pure ERC-20 token dispersals are not covered by this scan.
+
+Legacy keyword fallback (non-Ethereum): `+15` base + `+3` per tx, capped at `+30`.
 | 6+ mixer transactions | +27-30 | High |
 
 **Formula:**
@@ -900,7 +910,7 @@ report still accounts for what was lost to rate limiting.
 
 ```python
 # Risk Factors Detected:
-1. Connected to 1 sanctioned address (OFAC):       +90
+1. Direct match to sanctioned address (OFAC):       +95
 2. Used mixer service twice:                       +21
 3. High transaction frequency (avg 8 min):         +20
 4. 1 flagged connection:                           +15

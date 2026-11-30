@@ -72,6 +72,13 @@ class Settings(BaseSettings):
     MIN_CONFIDENCE_SCORE: int = Field(default=60)
     MAX_CONCURRENT_ANALYSES: int = Field(default=50)
 
+    # Bounded Hop-2 Risk Exposure Scan (separate from VASP nearest-hop tracer)
+    RISK_HOP2_SCAN_ENABLED: bool = Field(default=True)
+    RISK_HOP2_TOP_N: int = Field(default=25)
+    RISK_HOP2_TX_LIMIT: int = Field(default=100)
+    RISK_HOP2_CACHE_TTL: int = Field(default=86400)
+    RISK_HOP2_MIN_DELAY_SECONDS: float = Field(default=0.38)
+
     # Machine Learning - behavioral anomaly detection
     # Master switch for behavioral ML scoring inside the risk engine.
     ML_RISK_ENABLED: bool = Field(default=True)
