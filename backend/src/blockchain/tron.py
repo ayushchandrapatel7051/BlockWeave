@@ -8,6 +8,7 @@ import aiohttp
 from src.blockchain.base import BlockchainAPI, Transaction, WalletInfo
 from src.utils.config import settings
 from src.utils.logger import logger
+from src.utils.time_utils import utc_from_timestamp
 
 
 class TronAPI(BlockchainAPI):
@@ -49,7 +50,7 @@ class TronAPI(BlockchainAPI):
 
                 # Get creation time
                 create_time = account_data.get('create_time')
-                first_seen = datetime.fromtimestamp(create_time / 1000) if create_time else None
+                first_seen = utc_from_timestamp(create_time / 1000) if create_time else None
 
                 return WalletInfo(
                     address=address,
@@ -125,7 +126,7 @@ class TronAPI(BlockchainAPI):
                             from_address=from_address,
                             to_address=to_address,
                             value=value,
-                            timestamp=datetime.fromtimestamp(tx_data.get('block_timestamp', 0) / 1000),
+                            timestamp=utc_from_timestamp(tx_data.get('block_timestamp', 0) / 1000),
                             block_number=tx_data.get('blockNumber', 0),
                             fee=tx_data.get('fee', 0) / 1_000_000,
                             confirmations=0,  # Not provided by TronGrid
@@ -251,7 +252,7 @@ class TronAPI(BlockchainAPI):
                         from_address=tx_data['from'],
                         to_address=tx_data['to'],
                         value=value,
-                        timestamp=datetime.fromtimestamp(tx_data.get('block_timestamp', 0) / 1000),
+                        timestamp=utc_from_timestamp(tx_data.get('block_timestamp', 0) / 1000),
                         block_number=tx_data.get('block', 0),
                         fee=0.0,
                         confirmations=0,

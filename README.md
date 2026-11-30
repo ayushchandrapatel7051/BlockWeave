@@ -208,6 +208,8 @@ All API keys are **free tier** and require simple registration:
 - **PolygonScan**: https://polygonscan.com/myapikey
 - **BscScan**: https://bscscan.com/myapikey
 
+> **Note on Etherscan API keys:** Using multiple free-tier Etherscan keys via `backend/eth.env` (see [backend/eth.env.example](backend/eth.env.example)) is for local development and benchmarking only. Production deployments should use a single paid Etherscan API key configured via `ETHERSCAN_API_KEY` in `backend/.env`.
+
 For detailed setup instructions, see **[SETUP.md](SETUP.md)**.
 
 ---
@@ -462,21 +464,24 @@ npm run build
 
 ## 📈 Performance
 
-| Metric | Target | Current Status |
-|--------|--------|----------------|
-| Single wallet analysis | < 30s | ✅ ~25s average |
-| 5-hop BFS traversal | < 15s | ✅ ~12s average |
-| VASP database query | < 100ms | ✅ ~45ms average |
-| API response (cached) | < 500ms | ✅ ~320ms average |
-| Concurrent analyses | 20+ simultaneous | ✅ 50+ supported |
-| Graph rendering (1000 nodes) | < 2s | ✅ ~1.5s |
+Measured on Ethereum mainnet test wallet `0x098B716B8Aaf21512996dC57EB0615e2383E2f96` (Ronin Bridge exploiter: 247 nodes, 667 txs, 7 Etherscan V2 keys, Redis running, Neo4j stopped):
+
+| Metric | Target | Measured | Notes |
+|--------|--------|----------|-------|
+| Full wallet analysis (hop-2 OFF, Neo4j stopped) | < 30s | **11.5–17.0s** | Attribution trace `5.7–12.6s` + Risk scoring `3.7–4.4s`; Neo4j offline check cached once (`≤ 1.5s` timeout, 0 per-request retries) |
+| Full wallet analysis (hop-2 ON, cold top-25) | < 30s | **19.5–22.8s** | Down from `68–97s` before Neo4j caching & 7-key parallel hop-2 |
+| Full wallet analysis (hop-2 ON, warm cache) | < 15s | **10.1–10.9s** | 25/25 hop-2 counterparties served from Redis |
+| Hop-2 exposure scan (cold top-25, 7 Etherscan keys) | < 5s | **5.52s** (typical) / **4.15s** (normal EOAs) | Down from `29.14s` single-key (`50` cold calls: `25 eth_getCode` + `25 txlist`; `24/25` Ronin counterparties finish in `3.9s`, while 1 heavy-calldata counterparty `0xb66cd96667` adds `1.9–5.5s` Etherscan tail latency) |
+| Hop-2 exposure scan (warm Redis cache) | < 100ms | **5–12ms** | 0 Etherscan API calls (`25/25` cache hits) |
+| Spark vs Python feature extraction (1,000,000 real ETH txs) | > 2× speedup | **0.372s** (`2.69M tx/s`, **5.48×** faster) | vs `2.037s` pure Python (`490.9k tx/s`) |
+| Parallel ETH block ingestion (7 Etherscan V2 keys) | > 1,000 tx/s | **2,445.83 tx/s** | `1,044,184` unique real txs (`5,100` blocks, `0` duplicates, `0` failed blocks) |
 
 **Optimizations:**
-- Redis caching for repeated queries
-- Database connection pooling
-- Async/await for concurrent operations
-- Graph pagination for large datasets
-- API rate limiting and request batching
+- 7-key parallel Etherscan V2 hop-2 scanning via `KeyRateLimiter` + `AdaptiveThrottleGate` and shared HTTP keep-alive sessions
+- Redis caching for hop-2 counterparty scans (24h TTL) and `eth_getCode` contract checks (7d TTL)
+- Once-per-process Neo4j connectivity check (`≤ 1.5s` timeout) — offline Neo4j skips graph enrichment with a single warning and zero per-request retries
+- Smart contract (`eth_getCode != "0x"`) and high-fan-out (`> 500` unique counterparties) hop-2 expansion filtering
+- Hub-aware WebGL graph rendering (`Key entities` default for `> 100` nodes, single `InstancedMesh` arrowheads, 2D screen-space edge picking)
 
 ---
 

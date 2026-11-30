@@ -876,7 +876,7 @@ class TrainingDataHarvester:
                 continue
             timestamps = [_as_naive_utc(tx.timestamp) for tx in txs]
             timestamps = [t for t in timestamps if t is not None]
-            first_seen = min(timestamps) if timestamps else datetime.utcnow()
+            first_seen = min(timestamps) if timestamps else _as_naive_utc(datetime.now(timezone.utc))
             last_seen = max(timestamps) if timestamps else first_seen
             harvested.append(
                 HarvestedWallet(
@@ -962,7 +962,7 @@ class TrainingDataHarvester:
                     continue
                 timestamps = [_as_naive_utc(tx.timestamp) for tx in txs]
                 timestamps = [t for t in timestamps if t is not None]
-                first_seen = min(timestamps) if timestamps else datetime.utcnow()
+                first_seen = min(timestamps) if timestamps else _as_naive_utc(datetime.now(timezone.utc))
                 last_seen = max(timestamps) if timestamps else first_seen
                 # Matched control in time as well: a control observed in a
                 # different period than the positives would leave the two

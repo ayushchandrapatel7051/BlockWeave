@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Briefcase, CircleCheck, Copy, Cpu, ExternalLink, ShieldAlert, WalletCards, Building2 } from 'lucide-react';
 import type { GraphNode } from '@/components/graph/GraphCanvas';
 import type { WalletMLIntelligence } from '@/lib/api';
+import { formatVaspEntity } from '@/lib/entityLabels';
 
 interface Analysis {
   wallet_address: string;
@@ -76,6 +77,13 @@ export default function RightPanel({
 
   const data = selectedNode?.data;
   const attr = analysis?.attribution ?? null;
+  const vaspEntity = attr
+    ? formatVaspEntity({
+        vaspName: attr.vasp_name,
+        vaspType: attr.vasp_type,
+        address: attr.vasp_address || attr.deposit_address,
+      })
+    : null;
   const risk = analysis?.risk_assessment?.risk_score ?? data?.risk ?? 0;
   const riskColor = risk >= 80 ? 'var(--crit)' : risk >= 60 ? 'var(--warn)' : risk >= 40 ? 'var(--info)' : 'var(--good)';
   const factors = analysis?.risk_assessment?.risk_factors ?? [];
@@ -151,11 +159,17 @@ export default function RightPanel({
             <div className="panel-title" style={{ margin: '4px 0 10px' }}><Building2 size={14} color="var(--info)"/> Nearest VASP</div>
             <div className="panel" style={{ padding: 12, border: '1px solid var(--line-strong)', borderRadius: 5 }}>
               {phase !== 'ready' ? <span style={{ color: 'var(--ink-3)' }}>Waiting for analysis...</span>
-                : attr ? (
+                : attr && vaspEntity ? (
                   <>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                      <strong style={{ color: 'var(--ink-0)', fontSize: 15 }}>{attr.vasp_name}</strong>
+                      <strong style={{ color: 'var(--ink-0)', fontSize: 15 }}>{vaspEntity.title}</strong>
                       <span className="mono" style={{ color: 'var(--good)', fontSize: 12 }}>{Math.round(attr.confidence_score)}%</span>
+                    </div>
+                    <div className="mono" style={{ marginTop: 2, fontSize: 10, color: 'var(--ink-2)' }}>
+                      {vaspEntity.subtitle}
+                    </div>
+                    <div style={{ marginTop: 5, fontSize: 10, color: 'var(--ink-3)', lineHeight: 1.4 }}>
+                      Confidence in source identification and path — not proof of ownership.
                     </div>
                     <div className="mono" style={{ margin: '8px 0', fontSize: 10, color: 'var(--ink-2)' }}>
                       {attr.vasp_type} · {attr.hops} hop{attr.hops === 1 ? '' : 's'} · {attr.confidence_level.replace('_', ' ')} confidence
@@ -168,6 +182,22 @@ export default function RightPanel({
                       </span>
                       <span>VALUE TRACED<br /><b style={{ color: 'var(--ink-0)' }}>{attr.total_value_traced} {chainUnit}</b></span>
                     </div>
+                    {attr.direction === 'incoming' && (
+                      <div
+                        style={{
+                          marginTop: 10,
+                          padding: '6px 8px',
+                          borderRadius: 4,
+                          fontSize: 10,
+                          color: 'var(--ink-2)',
+                          background: 'rgba(91, 141, 239, 0.08)',
+                          border: '1px solid rgba(91, 141, 239, 0.28)',
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        KYC lead: the {vaspEntity.organization} account that requested this withdrawal.
+                      </div>
+                    )}
                     {attributionOutsideWindow && (
                       <div
                         className="mono"
@@ -182,7 +212,7 @@ export default function RightPanel({
                         }}
                       >
                         Outside selected {timeframeLabel || 'time'} window
-                        {attributionDate ? ` (${attributionDate})` : ''} — shown dashed on graph.
+                        {attributionDate ? ` (${attributionDate} UTC)` : ''} — shown dashed on graph.
                       </div>
                     )}
                   </>
@@ -254,7 +284,7 @@ export default function RightPanel({
                   const isTargetRole = Boolean(targetAddrLower && addrLower === targetAddrLower);
                   const isVaspRole = Boolean(vaspAddrLower && addrLower === vaspAddrLower);
                   const roleColor = isTargetRole ? 'var(--accent)' : isVaspRole ? 'var(--good)' : 'var(--ink-1)';
-                  const roleTag = isTargetRole ? 'TARGET' : isVaspRole ? (attr.vasp_name || 'VASP').toUpperCase() : null;
+                  const roleTag = isTargetRole ? 'TARGET' : isVaspRole ? (vaspEntity?.title || attr.vasp_name || 'VASP').toUpperCase() : null;
                   return (
                     <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0' }}>
                       <span className="mono" style={{ width: 16, color: 'var(--ink-3)', fontSize: 10 }}>{i}</span>
@@ -333,11 +363,15 @@ export default function RightPanel({
                 <div style={{ marginTop: 12 }}>
                   {factors.map((factor, i) => (
                     <div key={i} style={{ padding: '7px 8px', margin: '6px 0', background: 'var(--bg-2)', borderRadius: 4, fontSize: 10 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <b style={{ color: 'var(--ink-1)', textTransform: factor.label ? undefined : 'capitalize' }}>
-                          {factor.label || (factor.type ?? 'factor').replace(/_/g, ' ')}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <b style={{ color: 'var(--ink-1)', textTransform: factor.label || factor.type === 'mixer_exposure_2hop' || factor.type === 'sanctioned_exposure_2hop' ? undefined : 'capitalize' }}>
+                          {factor.type === 'mixer_exposure_2hop'
+                            ? 'Mixer exposure (2-hop) — not evidence of involvement'
+                            : factor.type === 'sanctioned_exposure_2hop'
+                              ? 'Sanctioned exposure (2-hop) — not evidence of involvement'
+                              : (factor.label || (factor.type ?? 'factor').replace(/_/g, ' '))}
                         </b>
-                        <span style={{ color: 'var(--crit)' }}>+{factor.score ?? 0}</span>
+                        <span style={{ color: 'var(--crit)', whiteSpace: 'nowrap' }}>+{factor.score ?? 0}</span>
                       </div>
                       {factor.description && <div style={{ color: 'var(--ink-3)', marginTop: 3 }}>{factor.description}</div>}
                     </div>

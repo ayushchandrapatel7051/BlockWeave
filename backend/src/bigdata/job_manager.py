@@ -12,7 +12,8 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timezone
+from src.utils.time_utils import utc_iso_now
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -141,7 +142,7 @@ class SparkJobManager:
             )
 
         job_id = str(uuid.uuid4())
-        now_iso = datetime.utcnow().isoformat() + "Z"
+        now_iso = utc_iso_now()
         record: Dict[str, Any] = {
             "job_id": job_id,
             "job_type": job_type,
@@ -182,7 +183,7 @@ class SparkJobManager:
         self._update_job(
             job_id,
             status="running",
-            started_at=datetime.utcnow().isoformat() + "Z",
+            started_at=utc_iso_now(),
             progress_message="Initializing SparkSession",
         )
         rec = self.get_job(job_id) or {}
@@ -301,7 +302,7 @@ class SparkJobManager:
                 records_processed=records_processed,
                 duration_seconds=duration,
                 result=result,
-                completed_at=datetime.utcnow().isoformat() + "Z",
+                completed_at=utc_iso_now(),
             )
             logger.info(
                 f"Spark job {job_id} ({job_type}) completed in {duration}s "
@@ -317,7 +318,7 @@ class SparkJobManager:
                 progress_message="Job failed",
                 duration_seconds=duration,
                 error_message=str(exc),
-                completed_at=datetime.utcnow().isoformat() + "Z",
+                completed_at=utc_iso_now(),
             )
 
     def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { formatVaspEntity } from '@/lib/entityLabels';
 import {
   forceSimulation,
   forceLink,
@@ -53,6 +54,7 @@ export interface PathMeta {
   date?: string | null;
   outsideWindow?: boolean;
   timeframeLabel?: string;
+  isFirstIncoming?: boolean;
 }
 export type GraphLayout = 'force' | 'radial';
 
@@ -63,6 +65,7 @@ interface Props {
   showLabels?: boolean;
   pathMeta?: PathMeta | null;
   onNodeClick?: (node: GraphNode | null) => void;
+  onPathModeChange?: (inPath: boolean, visibleNodeCount: number) => void;
 }
 
 const COLORS: Record<string, string> = {
@@ -119,15 +122,21 @@ function trunc(label: string) {
   return label.length > 13 ? `${label.slice(0, 6)}…${label.slice(-4)}` : label;
 }
 
+function shortPrefix(addr?: string): string {
+  const s = (addr || '').trim();
+  if (!s) return '';
+  return s.length > 6 ? `${s.slice(0, 6)}…` : s;
+}
+
 function shortEntityLabel(node: GraphNode): string {
   const t = typeOf(node);
   const raw = (node.data?.entityName || node.data?.label || '').trim();
   if (t === 'vasp') {
-    const addr = (node.data?.address || '').toLowerCase();
-    if (addr === '0x4976a4a02f38326660d17bf34b431dc6e2eb2327' && raw.toLowerCase() === 'binance') {
-      return 'Binance 20';
-    }
-    return raw || 'VASP';
+    return formatVaspEntity({
+      vaspName: raw,
+      vaspType: node.data?.vaspType,
+      address: node.data?.address,
+    }).title;
   }
   if (t === 'suspect') {
     if (!raw) return 'Target';
@@ -726,7 +735,7 @@ function computeTooltipCoords(
   rectH: number,
   tooltipW: number,
   tooltipH: number,
-  avoidPoints: Array<{ x: number; y: number; weight?: number }> = []
+  avoidPoints: Array<{ x: number; y: number; weight?: number; radius?: number }> = []
 ) {
   const margin = 12;
   const offset = 22;
@@ -734,9 +743,10 @@ function computeTooltipCoords(
   const overlapPenalty = (left: number, top: number) => {
     let score = 0;
     for (const p of avoidPoints) {
+      const pad = (p.radius ?? 18) + 14;
       if (
-        p.x >= left - 26 && p.x <= left + tooltipW + 26 &&
-        p.y >= top - 26 && p.y <= top + tooltipH + 26
+        p.x >= left - pad && p.x <= left + tooltipW + pad &&
+        p.y >= top - pad && p.y <= top + tooltipH + pad
       ) {
         score += p.weight ?? 1;
       }
@@ -744,17 +754,28 @@ function computeTooltipCoords(
     return score;
   };
 
-  // Candidate placements: 4 close quadrants + 4 slightly wider flanks so hub tooltips
-  // can avoid covering the VASP (e.g. Binance) or nearby threat spheres.
+  // Candidate placements: 4 close quadrants, 4 mid flanks, plus wider outer-ring
+  // flanks and corner zones so hovering a hub target never covers any threat or VASP node.
   const candidates = [
     { left: px + offset, top: py + offset },
     { left: px - tooltipW - offset, top: py + offset },
     { left: px + offset, top: py - tooltipH - offset },
     { left: px - tooltipW - offset, top: py - tooltipH - offset },
-    { left: px - tooltipW - 56, top: py - tooltipH / 2 },
-    { left: px + 56, top: py - tooltipH / 2 },
-    { left: px - tooltipW / 2, top: py - tooltipH - 48 },
-    { left: px - tooltipW / 2, top: py + 48 },
+    { left: px + 60, top: py - tooltipH / 2 },
+    { left: px - tooltipW - 60, top: py - tooltipH / 2 },
+    { left: px - tooltipW / 2, top: py - tooltipH - 52 },
+    { left: px - tooltipW / 2, top: py + 52 },
+    { left: px + 145, top: py - tooltipH - 40 },
+    { left: px + 145, top: py + 40 },
+    { left: px - tooltipW - 145, top: py - tooltipH - 40 },
+    { left: px - tooltipW - 145, top: py + 40 },
+    { left: px + 175, top: py - tooltipH / 2 },
+    { left: px - tooltipW - 175, top: py - tooltipH / 2 },
+    { left: px - tooltipW / 2, top: py - tooltipH - 145 },
+    { left: px - tooltipW / 2, top: py + 145 },
+    { left: rectW - tooltipW - margin, top: margin + 44 },
+    { left: rectW - tooltipW - margin, top: rectH - tooltipH - margin - 12 },
+    { left: margin, top: margin + 56 },
   ];
 
   const fits = (c: { left: number; top: number }) =>
@@ -768,12 +789,16 @@ function computeTooltipCoords(
 
   let best = pool[0];
   let bestPenalty = Infinity;
+  let bestDist = Infinity;
   for (const c of pool) {
     const pen = overlapPenalty(c.left, c.top);
-    if (pen < bestPenalty) {
+    const cx = c.left + tooltipW / 2;
+    const cy = c.top + tooltipH / 2;
+    const d = Math.hypot(cx - px, cy - py);
+    if (pen < bestPenalty || (pen === bestPenalty && d < bestDist)) {
       bestPenalty = pen;
+      bestDist = d;
       best = c;
-      if (pen === 0) break;
     }
   }
 
@@ -847,6 +872,7 @@ export default function GraphCanvas({
   showLabels = true,
   pathMeta = null,
   onNodeClick,
+  onPathModeChange,
 }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
   const labelRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -893,18 +919,45 @@ export default function GraphCanvas({
     return { nodes, edges, isPath: false };
   }, [nodes, edges, pathMode, hasPath]);
 
-  // B5: Permanent labels ONLY for Target, Threats, and VASPs (wallets only on hover)
-  const permanentLabels: PermLabelSpec[] = useMemo(() => {
-    const specs: PermLabelSpec[] = [];
+  // Keep parent header synchronized with Path mode node count ("Path: 2 of 247 nodes")
+  useEffect(() => {
+    onPathModeChange?.(activeGraph.isPath, activeGraph.nodes.length);
+  }, [activeGraph.isPath, activeGraph.nodes.length, onPathModeChange]);
+
+  // B5 + Item 7: Permanent labels ONLY for Target, Threats, and VASPs (wallets only on hover).
+  // Any entity name that appears more than once (e.g. 7 Lazarus threat nodes) is
+  // disambiguated as "Entity · 0xXXXX…" so every node is individually identifiable.
+  const { permanentLabels, displayLabelById } = useMemo(() => {
+    const baseLabels = new Map<string, string>();
+    const counts = new Map<string, number>();
+
     for (const n of activeGraph.nodes) {
       const t = typeOf(n);
       if (!isKeyCategory(t) && !activeGraph.isPath) continue;
-      const text = shortEntityLabel(n);
+      const base = shortEntityLabel(n);
+      baseLabels.set(n.id, base);
+      const key = base.toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+
+    const specs: PermLabelSpec[] = [];
+    const displayMap = new Map<string, string>();
+    for (const n of activeGraph.nodes) {
+      const t = typeOf(n);
+      if (!isKeyCategory(t) && !activeGraph.isPath) continue;
+      const base = baseLabels.get(n.id) ?? shortEntityLabel(n);
+      const isRepeated = (counts.get(base.toLowerCase()) ?? 0) > 1;
+      const addrPrefix = shortPrefix(n.data?.address || n.id);
+      const text = isRepeated && addrPrefix ? `${base} · ${addrPrefix}` : base;
+      displayMap.set(n.id, text);
+
       const priority = t === 'suspect'
         ? 1
         : t === 'vasp'
           ? 2
-          : (text.toLowerCase() !== 'lazarus' ? 3 : 4);
+          : !isRepeated
+            ? 3
+            : 4;
       const tone: PermLabelSpec['tone'] = t === 'suspect'
         ? 'target'
         : t === 'vasp'
@@ -919,10 +972,10 @@ export default function GraphCanvas({
       });
     }
     specs.sort((a, b) => a.priority - b.priority);
-    return specs;
+    return { permanentLabels: specs, displayLabelById: displayMap };
   }, [activeGraph]);
 
-  // B6: Path View edge label & narrative caption
+  // B6 + Items 1, 5, 12: Path View edge label & truthful narrative caption (explicit UTC, non-breaking date)
   const pathBanner = useMemo(() => {
     if (!activeGraph.isPath) return null;
     const pEdge = activeGraph.edges[0];
@@ -930,27 +983,34 @@ export default function GraphCanvas({
     const val = pEdge?.totalValue ?? pathMeta?.totalValue ?? 0;
     const asset = pEdge?.asset || pathMeta?.asset || 'ETH';
     const dateStr = pathMeta?.date || null;
+    const dateUtc = dateStr ? `${dateStr} UTC` : null;
     const flowKind = dir === 'incoming' ? 'exchange withdrawal' : 'deposit';
 
-    const edgeParts = [`${Number(val).toFixed(4)} ${asset}`];
-    if (dateStr) edgeParts.push(dateStr);
+    const formattedVal = `${Number(val).toFixed(4)} ${asset}`;
+    const edgeParts = [formattedVal];
+    if (dateUtc) edgeParts.push(dateUtc);
     edgeParts.push(flowKind);
     const edgeLabel = edgeParts.join(' · ');
 
-    const vaspAddr = (pathMeta?.vaspAddress || '').toLowerCase();
-    const rawVaspName = pathMeta?.vaspName || 'VASP';
-    const vaspDisplay = (vaspAddr === '0x4976a4a02f38326660d17bf34b431dc6e2eb2327' && rawVaspName.toLowerCase() === 'binance')
-      ? 'Binance 20 (hot wallet)'
-      : `${rawVaspName} (${pathMeta?.vaspType || 'exchange'})`;
-    const hops = pathMeta?.hops ?? Math.max(1, activeGraph.edges.length);
-    const hopWord = `${hops} hop${hops === 1 ? '' : 's'}`;
-    const caption = dir === 'incoming'
-      ? `${vaspDisplay} funded the target ${hopWord} before activity.`
-      : `Target transferred funds to ${vaspDisplay} across ${hopWord}.`;
+    const vaspEntity = formatVaspEntity({
+      vaspName: pathMeta?.vaspName,
+      vaspType: pathMeta?.vaspType,
+      address: pathMeta?.vaspAddress,
+    });
+    const vaspDisplay = `${vaspEntity.title} (${vaspEntity.subtitle})`;
+
+    const captionPrefix = dir === 'incoming'
+      ? pathMeta?.isFirstIncoming
+        ? `${vaspDisplay} provided first funding of ${formattedVal} to the target`
+        : `${vaspDisplay} sent ${formattedVal} to the target`
+      : `Target sent ${formattedVal} to ${vaspDisplay}`;
+    const captionSuffix = dir === 'incoming' ? ' (exchange withdrawal).' : ' (deposit).';
 
     return {
       edgeLabel,
-      caption,
+      captionPrefix,
+      dateUtc,
+      captionSuffix,
       outsideWindow: Boolean(pEdge?.outsideWindow || pathMeta?.outsideWindow),
       timeframeLabel: pathMeta?.timeframeLabel,
       dateStr,
@@ -972,13 +1032,29 @@ export default function GraphCanvas({
         : forcePriorityPositions(gNodes, gEdges);
     layoutPositionsRef.current = layoutPositions;
 
-    const bounds = nodeBounds(gNodes, layoutPositions, isPath ? 2.6 : 1.75);
+    const fullBounds = nodeBounds(gNodes, layoutPositions, isPath ? 2.6 : 1.75);
     const containerWidth = mount.clientWidth || 1;
     const containerHeight = mount.clientHeight || 1;
     const aspect = containerWidth / containerHeight;
 
+    // Item 9: In Force + All (> 100 nodes), fit the initial camera to the key entities
+    // (target + threats + VASPs) so the core intelligence is immediately legible, while
+    // keeping maxDistance wide enough to zoom out over all 247 nodes.
+    const isForceHubAll = !isPath && layout === 'force' && nodeCount > 100;
+    const keyNodesForFit = isForceHubAll
+      ? gNodes.filter(n => isKeyCategory(typeOf(n)))
+      : gNodes;
+    const fitBounds = isForceHubAll && keyNodesForFit.length > 0
+      ? nodeBounds(keyNodesForFit, layoutPositions, 3.2)
+      : fullBounds;
+
     const sizeFactor = Math.max(0.64, 1 - Math.log10(Math.max(nodeCount, 1)) * 0.16);
-    const initialDistance = cameraDistanceFor(bounds, aspect, isPath ? 1.24 : 1.15);
+    const fullDistance = cameraDistanceFor(fullBounds, aspect, isPath ? 1.24 : 1.15);
+    const initialDistance = cameraDistanceFor(
+      fitBounds,
+      aspect,
+      isPath ? 1.24 : isForceHubAll ? 1.42 : 1.15
+    );
 
     const camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 400);
     camera.position.set(0, 0, initialDistance);
@@ -994,10 +1070,10 @@ export default function GraphCanvas({
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.minDistance = 3;
-    controls.maxDistance = Math.max(40, initialDistance * 2.0);
+    controls.maxDistance = Math.max(48, fullDistance * 2.1);
     controlsRef.current = controls;
 
-    const gridExtent = Math.max(52, Math.max(bounds.halfWidth, bounds.halfHeight) * 2.8);
+    const gridExtent = Math.max(52, Math.max(fullBounds.halfWidth, fullBounds.halfHeight) * 2.8);
     const grid = new THREE.GridHelper(gridExtent, 36, 0x1a2128, 0x10151a);
     grid.rotation.x = Math.PI / 2;
     grid.position.z = -0.9;
@@ -1019,13 +1095,17 @@ export default function GraphCanvas({
       neighbors.get(edge.target)!.add(edge.source);
     }
 
-    // B3: Top 10 flows by value (emphasized by default along with Threat, VASP, & Attribution edges)
-    const topFlowEdgeIds = new Set(
-      [...gEdges]
-        .sort((a, b) => (b.totalValue ?? 0) - (a.totalValue ?? 0))
-        .slice(0, 10)
-        .map(e => e.id)
-    );
+    // B3 + Item 11: When the visible graph has < 30 nodes, emphasise ALL edges;
+    // keep "top 10 flows" filtering only for hubs (>= 30 nodes).
+    const isSmallGraph = gNodes.length < 30;
+    const topFlowEdgeIds = isSmallGraph
+      ? new Set(gEdges.map(e => e.id))
+      : new Set(
+          [...gEdges]
+            .sort((a, b) => (b.totalValue ?? 0) - (a.totalValue ?? 0))
+            .slice(0, 10)
+            .map(e => e.id)
+        );
 
     const nodeEntries: NodeEntry[] = [];
     const nodeEntryById = new Map<string, NodeEntry>();
@@ -1133,7 +1213,7 @@ export default function GraphCanvas({
       const outsideWindow = edge.outsideWindow === true;
       const touchesImportant = isThreatType(typeOf(sNode)) || isThreatType(typeOf(tNode))
         || isVaspType(typeOf(sNode)) || isVaspType(typeOf(tNode));
-      const emphasizedByDefault = isPath || onPath || touchesImportant || topFlowEdgeIds.has(edge.id);
+      const emphasizedByDefault = isPath || isSmallGraph || onPath || touchesImportant || topFlowEdgeIds.has(edge.id);
 
       // B3: Keep attribution edge GREEN even when outside window (rendered dashed)
       const dirHex = onPath
@@ -1289,18 +1369,21 @@ export default function GraphCanvas({
         stateRef.current.hoveredEdge = null;
         renderer.domElement.style.cursor = 'pointer';
 
-        const avoidPts: Array<{ x: number; y: number; weight?: number }> = [];
-        // Strongly avoid covering VASPs (weight 6) and Threats (weight 2)
-        for (const nbId of neighbors.get(newId) ?? []) {
-          const nbEntry = nodeEntryById.get(nbId);
-          if (nbEntry && isKeyCategory(nbEntry.type)) {
-            const p = projectToScreen(nbEntry.shape.position, rect.width, rect.height);
-            avoidPts.push({
-              x: p.x,
-              y: p.y,
-              weight: nbEntry.type === 'vasp' ? 6 : nbEntry.type === 'suspect' ? 5 : 2,
-            });
-          }
+        // Item 8: Treat ALL threat nodes as heavily as VASPs and Target (equal weight 6)
+        // so hover tooltips never cover any key entity on the canvas.
+        const camDistNow = camera.position.distanceTo(controls.target) || initialDistance;
+        const pxPerWorldNow = rect.height / (2 * camDistNow * Math.tan((45 * Math.PI) / 360));
+        const avoidPts: Array<{ x: number; y: number; weight?: number; radius?: number }> = [];
+        for (const ke of nodeEntries) {
+          if (!isKeyCategory(ke.type)) continue;
+          const p = projectToScreen(ke.shape.position, rect.width, rect.height);
+          const screenR = Math.max(14, ke.shape.scale.x * 0.34 * pxPerWorldNow);
+          avoidPts.push({
+            x: p.x,
+            y: p.y,
+            weight: 6,
+            radius: screenR,
+          });
         }
         const pos = computeTooltipCoords(px, py, rect.width, rect.height, 240, 185, avoidPts);
         setHoverEdge(null);
@@ -1319,8 +1402,8 @@ export default function GraphCanvas({
         setHoverNode(null);
         setHoverEdge({
           edge: edgeHit.edge,
-          sourceLabel: srcNode ? shortEntityLabel(srcNode) : trunc(edgeHit.source),
-          targetLabel: dstNode ? shortEntityLabel(dstNode) : trunc(edgeHit.target),
+          sourceLabel: displayLabelById.get(edgeHit.source) ?? (srcNode ? shortEntityLabel(srcNode) : trunc(edgeHit.source)),
+          targetLabel: displayLabelById.get(edgeHit.target) ?? (dstNode ? shortEntityLabel(dstNode) : trunc(edgeHit.target)),
           x: pos.x,
           y: pos.y,
         });
@@ -1410,6 +1493,11 @@ export default function GraphCanvas({
         : pinnedNodeId;
       const hasFocus = Boolean(focusNodeId || hoveredEdgeObj);
 
+      const rectW = mount.clientWidth || 1;
+      const rectH = mount.clientHeight || 1;
+      const camDist = camera.position.distanceTo(controls.target) || initialDistance;
+      const pxPerWorld = rectH / (2 * camDist * Math.tan((45 * Math.PI) / 360));
+
       for (const entry of nodeEntries) {
         const isActive = hoveredNodeId === entry.node.id
           || pinnedNodeId === entry.node.id
@@ -1420,8 +1508,25 @@ export default function GraphCanvas({
           entry.shape.material.map = pair[isActive ? 1 : 0];
         }
 
+        // Item 9: Guarantee minimum on-screen sphere radius for target (>= 12px) and
+        // threats/VASPs (>= 8.5-9.5px) even when zoomed out on large hubs (e.g. Force + All).
+        let baseW = entry.width;
+        if (pxPerWorld > 0) {
+          const minRadiusPx = entry.type === 'suspect'
+            ? 12
+            : entry.type === 'vasp'
+              ? 9.5
+              : isThreatType(entry.type)
+                ? 8.5
+                : 0;
+          if (minRadiusPx > 0) {
+            const minWorldW = minRadiusPx / (0.315 * pxPerWorld);
+            if (baseW < minWorldW) baseW = minWorldW;
+          }
+        }
+
         const scaleBoost = isActive ? 1.15 : 1.0;
-        const s = entry.width * scaleBoost;
+        const s = baseW * scaleBoost;
         entry.shape.scale.set(s, s, 1);
 
         let opacity = entry.baseOpacity;
@@ -1438,7 +1543,7 @@ export default function GraphCanvas({
         if (entry.pulse) {
           entry.pulse.position.copy(entry.shape.position);
           const phase = (t * 0.45) % 1;
-          const ps = entry.width * (1.06 + phase * 0.72);
+          const ps = baseW * (1.06 + phase * 0.72);
           entry.pulse.scale.set(ps, ps, 1);
           entry.pulse.material.opacity = 0.48 * (1 - phase) * (opacity < 0.2 ? 0.15 : 1);
         }
@@ -1501,21 +1606,19 @@ export default function GraphCanvas({
       controls.update();
       renderer.render(scene, camera);
 
-      // B5: Update 2D HTML permanent labels with fast AABB collision avoidance
-      // Seed placedRects with every key node's sphere bounding box so NO label
+      // B5 + Item 10: Update 2D HTML permanent labels with fast AABB collision avoidance.
+      // Seed placedRects with every visible key node's sphere bounding box so NO label
       // ever covers a sphere (keeping Binance's bank icon & threat icons unobstructed).
-      const rectW = mount.clientWidth || 1;
-      const rectH = mount.clientHeight || 1;
-      const camDist = camera.position.distanceTo(controls.target) || initialDistance;
-      const pxPerWorld = rectH / (2 * camDist * Math.tan((45 * Math.PI) / 360));
+      // Dimmed nodes during hover/pin hide their labels completely (no ghost text).
       const placedRects: Array<{ l: number; t: number; r: number; b: number }> = [];
       const sphereRadiusPx = new Map<string, number>();
 
       for (const spec of permanentLabels) {
         const entry = nodeEntryById.get(spec.nodeId);
         if (!entry) continue;
+        if (hasFocus && entry.shape.material.opacity < 0.2) continue;
         const sp = projectToScreen(entry.shape.position, rectW, rectH);
-        const sr = Math.max(13, entry.width * 0.42 * pxPerWorld);
+        const sr = Math.max(13, entry.shape.scale.x * 0.36 * pxPerWorld);
         sphereRadiusPx.set(spec.nodeId, sr);
         placedRects.push({ l: sp.x - sr, t: sp.y - sr, r: sp.x + sr, b: sp.y + sr });
       }
@@ -1538,46 +1641,71 @@ export default function GraphCanvas({
         const sp = projectToScreen(entry.shape.position, rectW, rectH);
         el.dataset.sx = String(Math.round(sp.x));
         el.dataset.sy = String(Math.round(sp.y));
+
+        // Item 4 & Item 10: Hide the hovered node's own permanent label while its
+        // tooltip is open, and hide labels of dimmed nodes completely (no ghost text).
+        const nodeOpacity = entry.shape.material.opacity;
+        if (hoveredNodeId === spec.nodeId || (hasFocus && nodeOpacity < 0.2)) {
+          el.style.opacity = '0';
+          continue;
+        }
+
         const w = el.offsetWidth || 88;
         const h = el.offsetHeight || 22;
         const sr = sphereRadiusPx.get(spec.nodeId) ?? 18;
 
-        // Place outside the sphere's projected radius so icon stays 100% visible
+        // Place directly centered below each node in Path & Radial views (and for target/VASP
+        // in Force view) so every pill reads unambiguously as that node's own label rather than
+        // drifting sideways toward a neighbouring grey wallet node.
         let bx = sp.x - w / 2;
-        let by = sp.y + sr + 8;
+        let by = sp.y + sr + 7;
         if (isPath) {
           bx = sp.x - w / 2;
           by = sp.y + sr + 14;
-        } else if (entry.type === 'suspect') {
+        } else if (layout === 'radial' || entry.type === 'suspect' || entry.type === 'vasp') {
           bx = sp.x - w / 2;
-          by = sp.y + sr + 10;
-        } else if (entry.type === 'vasp') {
-          bx = sp.x + sr + 10;
-          by = sp.y - h / 2;
+          by = sp.y + sr + (entry.type === 'suspect' ? 10 : 7);
         } else {
           const dx = sp.x - rootScreen.x;
           const dy = sp.y - rootScreen.y;
           const dist = Math.hypot(dx, dy) || 1;
           const ux = dx / dist;
           const uy = dy / dist;
-          bx = sp.x + ux * (sr + w * 0.42 + 8) - w / 2;
-          by = sp.y + uy * (sr + h * 0.7 + 8) - h / 2;
+          bx = sp.x + ux * (sr + w * 0.44 + 8) - w / 2;
+          by = sp.y + uy * (sr + h * 0.72 + 8) - h / 2;
         }
 
-        // Collision avoidance against all spheres and higher-priority labels
+        // Collision avoidance against all visible key spheres and higher-priority labels
         const collides = (l: number, top: number) =>
           placedRects.some(rc => !(l + w + 4 < rc.l || l - 4 > rc.r || top + h + 3 < rc.t || top - 3 > rc.b));
 
         let placed = false;
-        const offsets = [
-          [0, 0],
-          [0, 16], [0, -16],
-          [18, 0], [-18, 0],
-          [0, 32], [0, -32],
-          [26, 18], [-26, 18],
-          [26, -18], [-26, -18],
-          [0, 48], [0, -48],
-        ];
+        const aboveOffset = -(2 * sr + h + 14);
+        const offsets = layout === 'radial' && !isPath
+          ? [
+              [0, 0],
+              [0, 12],
+              [0, aboveOffset],
+              [0, 24],
+              [0, aboveOffset - 12],
+              [14, 0], [-14, 0],
+              [14, 14], [-14, 14],
+              [14, aboveOffset], [-14, aboveOffset],
+              [28, 0], [-28, 0],
+              [0, 38], [0, aboveOffset - 26],
+            ]
+          : [
+              [0, 0],
+              [0, 18], [0, -18],
+              [22, 0], [-22, 0],
+              [0, 36], [0, -36],
+              [32, 20], [-32, 20],
+              [32, -20], [-32, -20],
+              [0, 54], [0, -54],
+              [56, 0], [-56, 0],
+              [48, 34], [-48, 34],
+              [48, -34], [-48, -34],
+            ];
         let fx = bx, fy = by;
         for (const [ox, oy] of offsets) {
           const cx = Math.max(8, Math.min(rectW - w - 8, bx + ox));
@@ -1590,14 +1718,13 @@ export default function GraphCanvas({
           }
         }
 
-        const nodeOpacity = entry.shape.material.opacity;
         if (!placed && !isPath && spec.priority >= 4) {
           el.style.opacity = '0';
           continue;
         }
         placedRects.push({ l: fx, t: fy, r: fx + w, b: fy + h });
         el.style.transform = `translate3d(${Math.round(fx)}px, ${Math.round(fy)}px, 0)`;
-        el.style.opacity = String(nodeOpacity < 0.2 ? 0.12 : 0.96);
+        el.style.opacity = '0.96';
       }
 
       // B6: Position Path View edge label directly above the path midpoint
@@ -1629,7 +1756,7 @@ export default function GraphCanvas({
       controlsRef.current = null;
       if (renderer.domElement.parentElement === mount) mount.removeChild(renderer.domElement);
     };
-  }, [activeGraph, layout, permanentLabels, pathMeta]);
+  }, [activeGraph, layout, permanentLabels, displayLabelById, pathMeta]);
 
   const zoom = (factor: number) => {
     const cam = cameraRef.current, controls = controlsRef.current;
@@ -1642,8 +1769,20 @@ export default function GraphCanvas({
     const cam = cameraRef.current, controls = controlsRef.current;
     if (!cam || !controls) return;
     const positions = layoutPositionsRef.current;
-    const bounds = nodeBounds(activeGraph.nodes, positions, activeGraph.isPath ? 2.6 : 1.75);
-    const dist = cameraDistanceFor(bounds, cam.aspect || 1, activeGraph.isPath ? 1.24 : 1.15);
+    const isForceHubAll = !activeGraph.isPath && layout === 'force' && activeGraph.nodes.length > 100;
+    const fitNodes = isForceHubAll
+      ? activeGraph.nodes.filter(n => isKeyCategory(typeOf(n)))
+      : activeGraph.nodes;
+    const bounds = nodeBounds(
+      fitNodes.length > 0 ? fitNodes : activeGraph.nodes,
+      positions,
+      activeGraph.isPath ? 2.6 : isForceHubAll ? 3.2 : 1.75
+    );
+    const dist = cameraDistanceFor(
+      bounds,
+      cam.aspect || 1,
+      activeGraph.isPath ? 1.24 : isForceHubAll ? 1.42 : 1.15
+    );
     cam.position.set(0, 0, dist);
     controls.target.set(0, 0, 0);
     cam.lookAt(0, 0, 0);
@@ -1730,7 +1869,7 @@ export default function GraphCanvas({
         )}
       </div>
 
-      {/* B6: Path View Narrative Caption */}
+      {/* B6 + Item 5: Path View Narrative Caption (wide box + non-breaking UTC date) */}
       {pathBanner && (
         <div
           data-testid="path-caption"
@@ -1739,22 +1878,36 @@ export default function GraphCanvas({
             left: '50%',
             bottom: 78,
             transform: 'translateX(-50%)',
-            padding: '8px 14px',
+            padding: '9px 18px',
             borderRadius: 6,
             background: 'rgba(15,19,23,0.92)',
             border: '1px solid var(--line-strong)',
             color: '#e2e8f0',
             fontSize: 12,
+            lineHeight: 1.45,
             textAlign: 'center',
             pointerEvents: 'none',
             zIndex: 3,
-            maxWidth: 'calc(100% - 40px)',
+            width: 'max-content',
+            maxWidth: 'min(760px, calc(100% - 32px))',
           }}
         >
-          <div>{pathBanner.caption}</div>
+          <div>
+            {pathBanner.captionPrefix}
+            {pathBanner.dateUtc && (
+              <>
+                {' on '}
+                <span style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{pathBanner.dateUtc}</span>
+              </>
+            )}
+            {pathBanner.captionSuffix}
+          </div>
           {pathBanner.outsideWindow && (
             <div className="mono" style={{ marginTop: 4, fontSize: 10, color: '#f5a524' }}>
-              Outside selected {pathBanner.timeframeLabel || 'time'} window{pathBanner.dateStr ? ` (${pathBanner.dateStr})` : ''}
+              Outside selected {pathBanner.timeframeLabel || 'time'} window
+              {pathBanner.dateUtc ? (
+                <> (<span style={{ whiteSpace: 'nowrap' }}>{pathBanner.dateUtc}</span>)</>
+              ) : null}
             </div>
           )}
         </div>
@@ -1859,6 +2012,17 @@ export default function GraphCanvas({
           ? '#7a8794'
           : nodeRisk >= 80 ? '#ff4050' : nodeRisk >= 60 ? '#f5a524' : nodeRisk >= 40 ? '#eab308' : '#22d38a';
         const badgeColor = hovered.data?.isSanctioned ? '#ef4444' : hoveredColor;
+        const vaspDisplay = hoveredType === 'vasp'
+          ? formatVaspEntity({
+              vaspName: hovered.data?.entityName || hovered.data?.label,
+              vaspType: hovered.data?.vaspType,
+              address: hovered.data?.address,
+            })
+          : null;
+        const tooltipTitle = vaspDisplay
+          ? vaspDisplay.title
+          : hovered.data?.entityName;
+        const tooltipSubtitle = vaspDisplay ? vaspDisplay.subtitle : null;
         return (
           <div
             data-testid="node-tooltip"
@@ -1883,8 +2047,11 @@ export default function GraphCanvas({
                 ? (hovered.data?.sanctionType ? `THREAT · ${hovered.data.sanctionType.toUpperCase()}` : 'SANCTIONED / EXPLOITER')
                 : hoveredType === 'intermediary' ? 'WALLET' : hoveredType.toUpperCase()}
             </div>
-            {hovered.data?.entityName && (
-              <div style={{ marginTop: 4, fontWeight: 600, color: '#f3f6fa', fontSize: 11 }}>{hovered.data.entityName}</div>
+            {tooltipTitle && (
+              <div style={{ marginTop: 4, fontWeight: 600, color: '#f3f6fa', fontSize: 11 }}>{tooltipTitle}</div>
+            )}
+            {tooltipSubtitle && (
+              <div className="mono" style={{ marginTop: 1, color: '#94a3b8', fontSize: 10 }}>{tooltipSubtitle}</div>
             )}
             <div className="mono" style={{ margin: '6px 0', color: '#b6c0cc', fontSize: 10, overflowWrap: 'anywhere' }}>
               {hovered.data?.address || hovered.data?.label || hovered.id}

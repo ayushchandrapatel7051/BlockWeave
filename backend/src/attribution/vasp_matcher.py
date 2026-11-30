@@ -8,6 +8,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 from src.models import VASPCluster
 from src.utils.logger import logger
+from src.utils.time_utils import utc_now
 
 
 @dataclass
@@ -280,7 +281,7 @@ class VASPMatcher:
                 confidence=confidence,
                 source=source,
                 verified=verified,
-                last_verified=datetime.utcnow() if verified else None
+                last_verified=utc_now() if verified else None
             )
 
             self.db.add(cluster)
@@ -322,7 +323,7 @@ class VASPMatcher:
                 return False
 
             cluster.verified = verified
-            cluster.last_verified = datetime.utcnow()
+            cluster.last_verified = utc_now()
             self.db.commit()
 
             logger.info(f"Updated verification for {address}: {verified}")

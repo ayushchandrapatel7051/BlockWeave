@@ -17,6 +17,7 @@ from src.risk.scoring import RiskScorer
 from src.blockchain import BlockchainFactory
 from src.utils.config import settings
 from src.utils.logger import logger
+from src.utils.time_utils import format_utc_display, format_utc_iso, utc_now
 
 router = APIRouter()
 
@@ -232,7 +233,7 @@ async def run_analysis_task(
             analysis.risk_level = risk.get("risk_level")
             analysis.risk_factors = risk.get("risk_factors")
             analysis.risk_assessment = risk or None
-            analysis.completed_at = datetime.utcnow()
+            analysis.completed_at = utc_now()
             logger.info(f"Analysis {analysis_id} completed: {attribution.get('vasp_name')}")
         elif status in ("no_attribution", "no_vasps"):
             # Legitimate "nothing found" — not an error. The explored
@@ -247,7 +248,7 @@ async def run_analysis_task(
             analysis.risk_factors = risk.get("risk_factors")
             analysis.risk_assessment = risk or None
             analysis.error_message = result.get("message")
-            analysis.completed_at = datetime.utcnow()
+            analysis.completed_at = utc_now()
             logger.info(f"Analysis {analysis_id} completed with no attribution")
         else:
             analysis.status = "failed"
@@ -265,7 +266,7 @@ async def run_analysis_task(
             if failed:
                 failed.status = "failed"
                 failed.error_message = str(e)
-                failed.completed_at = datetime.utcnow()
+                failed.completed_at = utc_now()
                 db.commit()
         except Exception as cleanup_err:
             logger.error(f"Failed to mark analysis {analysis_id} as failed: {cleanup_err}")
@@ -402,8 +403,10 @@ async def get_analysis_result(
                 "chain": analysis.chain,
                 "balance": float(analysis.wallet_balance) if analysis.wallet_balance else 0.0,
                 "tx_count": analysis.tx_count or 0,
-                "first_seen": analysis.first_seen.isoformat() if analysis.first_seen else None,
-                "last_active": analysis.last_active.isoformat() if analysis.last_active else None,
+                "first_seen": format_utc_iso(analysis.first_seen),
+                "last_active": format_utc_iso(analysis.last_active),
+                "first_seen_utc": format_utc_display(analysis.first_seen),
+                "last_active_utc": format_utc_display(analysis.last_active),
             },
             "graph": graph,
             "attribution": {
@@ -432,7 +435,8 @@ async def get_analysis_result(
             "confidence_factors": {},
             "alternative_matches": [],
             "analysis_time": (analysis.completed_at - analysis.created_at).total_seconds() if analysis.completed_at else 0.0,
-            "timestamp": analysis.created_at.isoformat(),
+            "timestamp": format_utc_iso(analysis.created_at),
+            "timestamp_utc": format_utc_display(analysis.created_at),
         }
 
     except HTTPException:
@@ -518,8 +522,10 @@ async def get_wallet_info(
             "chain": wallet_info.chain,
             "balance": round(wallet_info.balance, 8),
             "tx_count": wallet_info.tx_count,
-            "first_seen": wallet_info.first_seen.isoformat() if wallet_info.first_seen else None,
-            "last_active": wallet_info.last_active.isoformat() if wallet_info.last_active else None
+            "first_seen": format_utc_iso(wallet_info.first_seen),
+            "last_active": format_utc_iso(wallet_info.last_active),
+            "first_seen_utc": format_utc_display(wallet_info.first_seen),
+            "last_active_utc": format_utc_display(wallet_info.last_active),
         }
 
     except HTTPException:

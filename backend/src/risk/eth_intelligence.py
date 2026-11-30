@@ -33,16 +33,16 @@ from src.blockchain.base import Transaction
 # ---------------------------------------------------------------------------
 # All addresses stored lowercase. Source: Tornado Cash official deployment
 # registry & OFAC SDN Tornado Cash designations; Railgun official mainnet.
-ETHEREUM_MIXER_CONTRACTS: Dict[str, str] = {
-    # Tornado Cash Router / Proxy / Governance / Relayer Registry
+#
+# Actual mixing / privacy-pool contracts (Router, Proxy, ETH/ERC-20 pools,
+# and Railgun privacy contracts) are kept separate from non-mixing auxiliary
+# governance/token/registry contracts so hop-2 mixer exposure only triggers
+# on real mixing infrastructure (not TORN token transfers or governance votes).
+ETHEREUM_MIXING_CONTRACTS: Dict[str, str] = {
+    # Tornado Cash Router & Proxies
     "0xd90e2f925da726b50c4ed8d0fb90ad053324f31b": "Tornado Cash: Router",
     "0x722122df12d4e14e13ac3b6895a86e84145b6967": "Tornado Cash: Proxy",
     "0x905b63fff465b9ffbf41dea908ceb12478ec7601": "Tornado Cash: Old Proxy",
-    "0x5efda50f22d34f262c29268506c5fa42cb56a1ce": "Tornado Cash: Governance",
-    "0x58e8dcc13be9780fc42e8723d8ead4cf46943df2": "Tornado Cash: Relayer Registry",
-    "0x0836222f2b2b24a3f36f98668ed8f0b38d1a872f": "Tornado Cash: Trees",
-    "0x23773e65ed146a459791799d01336db287f25334": "Tornado Cash: Mining",
-    "0x77777feddddffc19ff86db637967013e6c6a116c": "Tornado Cash: TORN Token",
     # Tornado Cash ETH Pools
     "0x12d66f87a04a9e220743712ce6d9bb1b5616b8fc": "Tornado Cash: 0.1 ETH Pool",
     "0x47ce0c6ed5b0ce3d3a51fdb1c52dc66a7c3c2936": "Tornado Cash: 1 ETH Pool",
@@ -64,13 +64,25 @@ ETHEREUM_MIXER_CONTRACTS: Dict[str, str] = {
     "0x178169b423a011fff22b9e3f3abea13414ddd0f1": "Tornado Cash: 0.1 WBTC Pool",
     "0x610b717796ad172b316836ac95a2ffad065ceab4": "Tornado Cash: 1 WBTC Pool",
     "0xbb93e510bbcd0b7beb5a853875f9ec60275cf498": "Tornado Cash: 10 WBTC Pool",
-    # Tornado Cash Nova / Deployer / Treasury
-    "0x8589427373d6d84e98730d7795d8f6f8731fda16": "Tornado Cash: L1 Helper",
-    "0x09193888b3f38c82efd0da879a41625838789212": "Tornado Cash: Multi-Sig",
-    "0xdd4c48c0b24039969fc16d1cdf626eab821d3384": "Tornado Cash: Donate",
     # Railgun Privacy System (Mainnet)
     "0xfa7093cdd9ee6932b4eb2c9e1cde7ce00b1fa4b9": "Railgun: Smart Wallet",
     "0xc3f2c8f9d5f0705de706b1302b7a039e1e11ac88": "Railgun: Relay Adapt",
+}
+
+# Non-mixing governance / token / auxiliary protocol contracts (excluded from
+# hop-2 mixer exposure matching).
+ETHEREUM_NON_MIXING_PROTOCOL_CONTRACTS: Dict[str, str] = {
+    "0x5efda50f22d34f262c29268506c5fa42cb56a1ce": "Tornado Cash: Governance",
+    "0x58e8dcc13be9780fc42e8723d8ead4cf46943df2": "Tornado Cash: Relayer Registry",
+    "0x77777feddddffc19ff86db637967013e6c6a116c": "Tornado Cash: TORN Token",
+    "0x8589427373d6d84e98730d7795d8f6f8731fda16": "Tornado Cash: L1 Helper",
+    "0x09193888b3f38c82efd0da879a41625838789212": "Tornado Cash: Multi-Sig",
+    "0xdd4c48c0b24039969fc16d1cdf626eab821d3384": "Tornado Cash: Donate",
+}
+
+ETHEREUM_MIXER_CONTRACTS: Dict[str, str] = {
+    **ETHEREUM_MIXING_CONTRACTS,
+    **ETHEREUM_NON_MIXING_PROTOCOL_CONTRACTS,
 }
 
 # ---------------------------------------------------------------------------
@@ -342,6 +354,23 @@ def lookup_mixer(address: str) -> Optional[str]:
     if not address:
         return None
     return ETHEREUM_MIXER_CONTRACTS.get(address.strip().lower())
+
+
+def lookup_mixing_contract(address: str) -> Optional[str]:
+    """Return label only for actual mixing contracts (Router, Proxy, pools, Railgun).
+
+    Excludes non-mixing governance, token (e.g. TORN), and auxiliary contracts.
+    """
+    if not address:
+        return None
+    return ETHEREUM_MIXING_CONTRACTS.get(address.strip().lower())
+
+
+def is_non_mixing_protocol_contract(address: str) -> bool:
+    """Return True if ``address`` is a non-mixing governance/token/auxiliary contract."""
+    if not address:
+        return False
+    return address.strip().lower() in ETHEREUM_NON_MIXING_PROTOCOL_CONTRACTS
 
 
 def lookup_high_risk_service(address: str) -> Optional[Tuple[str, str]]:

@@ -7,6 +7,7 @@ attribution path): wallets, contracts, VASP entities and transfer edges.
 All writes are additive MERGEs — existing Neo4j data is never deleted.
 """
 from typing import Any, Dict, List, Optional, Set
+import threading
 
 from neo4j import GraphDatabase
 from src.utils.config import settings
@@ -17,13 +18,22 @@ MAX_READ_DEPTH = 6
 
 
 class Neo4jGraphStore:
-    """Persists and retrieves transaction graphs in Neo4j."""
+    """Persists and retrieves transaction graphs in Neo4j.
+
+    Checks connectivity once per process with a short timeout (<= 2s) and
+    caches the result so an offline Neo4j instance never slows down requests
+    with repeated connection retries.
+    """
 
     _instance: Optional["Neo4jGraphStore"] = None
 
     def __init__(self):
         self._driver = None
         self._database: Optional[str] = None
+        self._available: Optional[bool] = None
+        self._availability_checked: bool = False
+        self._unavailable_logged: bool = False
+        self._lock = threading.Lock()
 
     @classmethod
     def instance(cls) -> "Neo4jGraphStore":
@@ -31,22 +41,75 @@ class Neo4jGraphStore:
             cls._instance = cls()
         return cls._instance
 
+    def reset_connectivity_cache(self) -> None:
+        """Reset cached connectivity state (intended for tests)."""
+        with self._lock:
+            self._available = None
+            self._availability_checked = False
+            self._unavailable_logged = False
+            self._database = None
+            if self._driver is not None:
+                try:
+                    self._driver.close()
+                except Exception:
+                    pass
+                self._driver = None
+
+    def _connect_timeout(self) -> float:
+        raw = getattr(settings, "NEO4J_CONNECT_TIMEOUT_SECONDS", 1.5)
+        return max(0.1, min(float(raw), 2.0))
+
     def _get_driver(self):
         if self._driver is None:
+            timeout = self._connect_timeout()
             self._driver = GraphDatabase.driver(
                 settings.NEO4J_URI,
                 auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD),
+                connection_timeout=timeout,
+                connection_acquisition_timeout=timeout,
+                max_transaction_retry_time=timeout,
             )
         return self._driver
 
-    def _get_database(self) -> str:
-        """Resolve the database name once (configured db may not exist on
-        Neo4j Community Edition, which only ships the default 'neo4j' db)."""
+    def is_available(self) -> bool:
+        """Check Neo4j connectivity once per process (<= 2s timeout) and cache."""
+        if self._availability_checked:
+            return bool(self._available)
+
+        with self._lock:
+            if self._availability_checked:
+                return bool(self._available)
+            try:
+                driver = self._get_driver()
+                driver.verify_connectivity()
+                # Resolve usable database name once while connected
+                self._resolve_database_locked(driver)
+                self._available = True
+            except Exception as exc:
+                self._available = False
+                if self._driver is not None:
+                    try:
+                        self._driver.close()
+                    except Exception:
+                        pass
+                    self._driver = None
+                if not self._unavailable_logged:
+                    logger.warning(
+                        f"Neo4j unavailable at {settings.NEO4J_URI} ({exc}); "
+                        "skipping graph enrichment for this process"
+                    )
+                    self._unavailable_logged = True
+            finally:
+                self._availability_checked = True
+            return bool(self._available)
+
+    def _resolve_database_locked(self, driver) -> str:
+        """Resolve usable database name once (Community Edition only ships 'neo4j')."""
         if self._database is None:
             candidates = [settings.NEO4J_DATABASE, "neo4j"]
             for db in candidates:
                 try:
-                    with self._get_driver().session(database=db) as session:
+                    with driver.session(database=db) as session:
                         session.run("RETURN 1").single()
                     self._database = db
                     break
@@ -56,17 +119,16 @@ class Neo4jGraphStore:
                 self._database = "neo4j"
         return self._database
 
+    def _get_database(self) -> str:
+        if self._database is None:
+            return self._resolve_database_locked(self._get_driver())
+        return self._database
+
     def _session(self):
         return self._get_driver().session(database=self._get_database())
 
     def healthy(self) -> bool:
-        try:
-            with self._session() as session:
-                session.run("RETURN 1").single()
-            return True
-        except Exception as e:
-            logger.warning(f"Neo4j unavailable: {e}")
-            return False
+        return self.is_available()
 
     # ------------------------------------------------------------------
     # Write path
@@ -91,7 +153,7 @@ class Neo4jGraphStore:
         edges: List[Dict[str, Any]] = graph.get("edges") or []
         attribution_path = graph.get("attribution_path") or []
 
-        if not nodes:
+        if not nodes or not self.is_available():
             return False
 
         try:
@@ -191,6 +253,8 @@ class Neo4jGraphStore:
     # ------------------------------------------------------------------
     def get_graph(self, root_address: str, chain: str) -> Optional[Dict[str, Any]]:
         """Retrieve the stored graph for a root wallet via Cypher BFS."""
+        if not self.is_available():
+            return None
         root = root_address.lower()
         nodes: Dict[str, Dict[str, Any]] = {}
         edges: Dict[str, Dict[str, Any]] = {}
@@ -299,7 +363,7 @@ class Neo4jGraphStore:
         Strictly sets investigative ML metadata properties on the Wallet node;
         never creates or alters `(:VASP)-[:HAS_ADDRESS]->(:Wallet)` ownership edges.
         """
-        if not ml_intelligence or not ml_intelligence.get("available"):
+        if not ml_intelligence or not ml_intelligence.get("available") or not self.is_available():
             return False
         anomaly = ml_intelligence.get("anomaly_detection") or {}
         classification = ml_intelligence.get("classification") or {}
@@ -334,6 +398,12 @@ class Neo4jGraphStore:
         self, wallet_address: str, chain: str, max_hops: int = 3
     ) -> Dict[str, Any]:
         """Query Neo4j for known VASP relationships within `max_hops` of a wallet."""
+        if not self.is_available():
+            return {
+                "neo4j_available": False,
+                "connected_vasps": [],
+                "connected_vasp_count": 0,
+            }
         addr = wallet_address.lower()
         ch = chain.lower()
         hops = max(1, min(int(max_hops), 5))

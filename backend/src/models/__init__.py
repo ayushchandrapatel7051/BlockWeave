@@ -1,13 +1,40 @@
 """
 SQLAlchemy models for the application.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy import Column, String, Integer, DateTime, Text, Boolean, ForeignKey, DECIMAL, JSON
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
+from sqlalchemy.types import TypeDecorator
 import uuid
 from src.database.session import Base
+from src.utils.time_utils import ensure_utc, utc_now
+
+
+class UTCDateTime(TypeDecorator):
+    """SQLAlchemy DateTime wrapper that stores naive UTC and normalizes to aware UTC on read.
+
+    Normalizing in the type layer guarantees identical aware-UTC round-trips across
+    both PostgreSQL ``TIMESTAMP`` columns and SQLite in-memory test databases
+    (where ``DateTime(timezone=True)`` still yields naive datetimes), without
+    requiring a table-locking ``ALTER COLUMN`` migration across existing rows.
+    """
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value: Optional[datetime], dialect) -> Optional[datetime]:
+        if value is None:
+            return None
+        return ensure_utc(value).replace(tzinfo=None)
+
+    def process_result_value(self, value: Optional[datetime], dialect) -> Optional[datetime]:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
 
 class User(Base):
@@ -22,8 +49,8 @@ class User(Base):
     role = Column(String(50), nullable=False, default="analyst")  # admin, investigator, analyst
     agency = Column(String(255), nullable=True)
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    last_login = Column(DateTime, nullable=True)
+    created_at = Column(UTCDateTime, default=utc_now)
+    last_login = Column(UTCDateTime, nullable=True)
 
     # Relationships
     cases = relationship("Case", back_populates="creator", foreign_keys="Case.created_by")
@@ -43,8 +70,8 @@ class Case(Base):
     priority = Column(String(20), default="medium")  # low, medium, high, critical
     created_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
     assigned_to = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(UTCDateTime, default=utc_now)
+    updated_at = Column(UTCDateTime, default=utc_now, onupdate=utc_now)
 
     # Wallet-investigation fields captured when the case is created from an
     # analysis. The analysis itself is referenced via primary_analysis_id and
@@ -102,12 +129,12 @@ class Analysis(Base):
     # Wallet Metadata
     wallet_balance = Column(DECIMAL(20, 8), nullable=True)
     tx_count = Column(Integer, nullable=True)
-    first_seen = Column(DateTime, nullable=True)
-    last_active = Column(DateTime, nullable=True)
+    first_seen = Column(UTCDateTime, nullable=True)
+    last_active = Column(UTCDateTime, nullable=True)
 
     # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow)
-    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(UTCDateTime, default=utc_now)
+    completed_at = Column(UTCDateTime, nullable=True)
     error_message = Column(Text, nullable=True)
 
     # Relationships
@@ -130,8 +157,8 @@ class VASPCluster(Base):
     confidence = Column(DECIMAL(5, 2), nullable=True)
     source = Column(String(255), nullable=True)  # walletexplorer, manual, community
     verified = Column(Boolean, default=False)
-    last_verified = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    last_verified = Column(UTCDateTime, nullable=True)
+    created_at = Column(UTCDateTime, default=utc_now)
 
 
 class SanctionedAddress(Base):
@@ -152,8 +179,8 @@ class SanctionedAddress(Base):
     sanction_type = Column(String(100), nullable=True)  # OFAC, UN, EU, ransomware, darknet
     description = Column(Text, nullable=True)
     source = Column(String(255), nullable=True)
-    listed_date = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    listed_date = Column(UTCDateTime, nullable=True)
+    created_at = Column(UTCDateTime, default=utc_now)
 
 
 class BigDataJob(Base):
@@ -172,6 +199,6 @@ class BigDataJob(Base):
     result = Column(JSON, nullable=True)
     error_message = Column(Text, nullable=True)
     submitted_by = Column(String(120), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    started_at = Column(DateTime, nullable=True)
-    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(UTCDateTime, default=utc_now)
+    started_at = Column(UTCDateTime, nullable=True)
+    completed_at = Column(UTCDateTime, nullable=True)

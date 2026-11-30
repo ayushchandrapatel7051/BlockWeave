@@ -24,6 +24,7 @@ from src.risk.model_card import build_model_card
 from src.risk.supervised import SupervisedRiskModel
 from src.utils.config import settings
 from src.utils.logger import logger
+from src.utils.time_utils import ensure_utc, format_utc_display, format_utc_iso, utc_now
 
 
 _TRAINING_ADDRESS_CACHE: Optional[frozenset] = None
@@ -224,10 +225,12 @@ class RiskScorer:
                 severity_weights.append(connection_result["score"])
 
         # 5. Bounded hop-2 exposure (separate scan of top-N outgoing counterparties)
+        hop2_score_added = 0
         if hop2_exposure and not is_verified_vasp:
             hop2_factors = self._score_hop2_exposure(hop2_exposure)
             for factor in hop2_factors:
                 risk_score += factor["score"]
+                hop2_score_added += int(factor["score"])
                 risk_factors.append(factor)
                 severity_weights.append(factor["score"])
 
@@ -438,10 +441,24 @@ class RiskScorer:
             floored_score = fused_score
         sanctions_floor_adjustment = floored_score - fused_score
 
+        # Hop-2 exposure alone (not evidence of involvement) cannot raise a
+        # wallet above the "low" risk tier (< MEDIUM_THRESHOLD = 40).
+        pre_hop2_deterministic = int(min(100, max(0, raw_deterministic_score - hop2_score_added)))
+        score_without_hop2 = pre_hop2_deterministic + ml_contribution
+        hop2_low_tier_capped = False
+        if (
+            hop2_score_added > 0
+            and not known_risk_match
+            and score_without_hop2 < self.MEDIUM_THRESHOLD
+            and floored_score >= self.MEDIUM_THRESHOLD
+        ):
+            floored_score = self.MEDIUM_THRESHOLD - 1
+            hop2_low_tier_capped = True
+
         # Clip to the valid range; record whether clipping actually changed it
         # (including when raw deterministic factors exceeded 100 pre-blend).
         risk_score = int(min(100, max(0, floored_score)))
-        clipped = (risk_score != floored_score) or (raw_deterministic_score > 100)
+        clipped = (risk_score != floored_score) or (raw_deterministic_score > 100) or hop2_low_tier_capped
 
         # Determine risk level
         risk_level = self._get_risk_level(risk_score)
@@ -475,7 +492,8 @@ class RiskScorer:
             "risk_factors": risk_factors,
             "factor_count": len(risk_factors),
             "description": self._get_risk_description(risk_level),
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": format_utc_iso(utc_now()),
+            "timestamp_utc": format_utc_display(utc_now()),
             # --- additive fields ---
             "ml_anomaly_score": round(ml_anomaly_score, 2),
             "known_risk_match": known_risk_match,
@@ -528,6 +546,7 @@ class RiskScorer:
                 "raw_factor_sum": raw_factor_sum,
                 "fused_score": fused_score,  # deterministic + ml (uncapped, pre-floor)
                 "sanctions_floor_adjustment": sanctions_floor_adjustment,
+                "hop2_low_tier_capped": hop2_low_tier_capped,
                 "clipped": clipped,
                 "final_score": risk_score,
                 "known_risk_floor_applied": known_risk_match,
@@ -1110,7 +1129,7 @@ class RiskScorer:
     ) -> Optional[Dict[str, Any]]:
         """Check for unusually high transaction frequency."""
         # Calculate average time between transactions
-        timestamps = [tx.timestamp for tx in transactions if tx.timestamp]
+        timestamps = [ensure_utc(tx.timestamp) for tx in transactions if tx.timestamp]
 
         if len(timestamps) < 5:
             return None
@@ -1187,7 +1206,7 @@ class RiskScorer:
             return None
 
         # Count transactions in short time windows
-        timestamps = [tx.timestamp for tx in transactions if tx.timestamp]
+        timestamps = [ensure_utc(tx.timestamp) for tx in transactions if tx.timestamp]
 
         if len(timestamps) < 3:
             return None
@@ -1342,7 +1361,7 @@ class RiskScorer:
             )
             factors.append({
                 "type": "mixer_exposure_2hop",
-                "label": "Mixer exposure (2-hop)",
+                "label": "Mixer exposure (2-hop) — not evidence of involvement",
                 "score": score,
                 "severity": "high" if score >= 25 else "medium",
                 "description": (
@@ -1369,7 +1388,7 @@ class RiskScorer:
             score = min(25, 15 + (n_sanc - 1) * 3)
             factors.append({
                 "type": "sanctioned_exposure_2hop",
-                "label": "Sanctioned exposure (2-hop)",
+                "label": "Sanctioned exposure (2-hop) — not evidence of involvement",
                 "score": score,
                 "severity": "medium",
                 "description": (

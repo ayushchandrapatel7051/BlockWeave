@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from src.database.session import get_db
 from src.models import Analysis, Case, User
 from src.utils.logger import logger
+from src.utils.time_utils import format_utc_display, format_utc_iso, utc_now
 
 router = APIRouter()
 
@@ -77,7 +78,7 @@ def _get_default_user_id(db: Session) -> uuid.UUID:
 
 def _next_case_number(db: Session) -> str:
     """Sequential case number like 2026-CR-0007, unique per year."""
-    year = datetime.utcnow().year
+    year = utc_now().year
     prefix = f"{year}-CR-"
     count = db.query(Case).filter(Case.case_number.like(f"{prefix}%")).count()
     for seq in range(count + 1, count + 100):
@@ -117,8 +118,10 @@ def _analysis_summary(analysis: Analysis) -> dict:
             "node_count": len(nodes),
             "edge_count": len(edges),
         },
-        "created_at": analysis.created_at.isoformat() if analysis.created_at else None,
-        "completed_at": analysis.completed_at.isoformat() if analysis.completed_at else None,
+        "created_at": format_utc_iso(analysis.created_at),
+        "completed_at": format_utc_iso(analysis.completed_at),
+        "created_at_utc": format_utc_display(analysis.created_at),
+        "completed_at_utc": format_utc_display(analysis.completed_at),
         "error_message": analysis.error_message,
     }
 
@@ -151,8 +154,10 @@ def _serialize_case(db: Session, case: Case, include_analysis: bool = True) -> d
         "chain": case.chain,
         "timeframe": case.timeframe,
         "primary_analysis_id": str(case.primary_analysis_id) if case.primary_analysis_id else None,
-        "created_at": case.created_at.isoformat() if case.created_at else None,
-        "updated_at": case.updated_at.isoformat() if case.updated_at else None,
+        "created_at": format_utc_iso(case.created_at),
+        "updated_at": format_utc_iso(case.updated_at),
+        "created_at_utc": format_utc_display(case.created_at),
+        "updated_at_utc": format_utc_display(case.updated_at),
     }
     if include_analysis:
         analysis = _case_analysis(db, case)
@@ -336,7 +341,7 @@ async def update_case_status(case_id: str, request: CaseStatusUpdateRequest, db:
             raise HTTPException(status_code=404, detail="Case not found")
 
         case.status = request.status
-        case.updated_at = datetime.utcnow()
+        case.updated_at = utc_now()
         db.commit()
 
         return _serialize_case(db, case)
@@ -401,8 +406,10 @@ async def download_case(case_id: str, db: Session = Depends(get_db)):
         if not case:
             raise HTTPException(status_code=404, detail="Case not found")
 
+        now_utc = utc_now()
         payload = {
-            "exported_at": datetime.utcnow().isoformat(),
+            "exported_at": format_utc_iso(now_utc),
+            "exported_at_utc": format_utc_display(now_utc),
             "schema_version": 1,
             "case": _serialize_case(db, case),
         }

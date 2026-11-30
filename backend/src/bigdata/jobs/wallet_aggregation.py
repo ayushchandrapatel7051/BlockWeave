@@ -7,7 +7,8 @@ overrides, and writes wallet feature Parquet partitions for downstream ML.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
+from src.utils.time_utils import utc_iso_now
 from typing import Any, Dict, Iterable, List, Optional
 
 from src.bigdata.feature_extractor import (
@@ -59,7 +60,7 @@ def run_wallet_aggregation_job(
     )
     storage_stats = hdfs.get_directory_stats(WALLET_FEATURES_PARQUET_PATH)
     report = {
-        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "generated_at": utc_iso_now(),
         "network_filter": network,
         "known_suspicious_addresses_checked": len(known_suspicious),
         "feature_dataset_bytes": storage_stats.total_bytes,

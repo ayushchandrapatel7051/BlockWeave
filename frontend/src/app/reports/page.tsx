@@ -405,8 +405,8 @@ export default function ReportsPage() {
                       <span style={{ color: 'var(--ink-3)' }}>
                         Created by {report.createdBy}
                       </span>
-                      <span style={{ color: 'var(--ink-3)' }}>
-                        {report.createdAt}
+                      <span style={{ color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>
+                        {report.createdAt} UTC
                       </span>
                       <span style={{ color: 'var(--ink-3)' }}>
                         {report.cases} cases

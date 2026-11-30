@@ -9,6 +9,7 @@ import apiClient, { type CaseRecord } from '@/lib/api';
 import dynamic from 'next/dynamic';
 import CreateCaseModal from '@/components/cases/CreateCaseModal';
 import { DEFAULT_TIMEFRAME, TIMEFRAMES, isTimeframe, timeframeCutoff, type Timeframe } from '@/lib/timeframe';
+import { formatVaspEntity } from '@/lib/entityLabels';
 
 const GraphCanvas = dynamic(() => import('@/components/graph/GraphCanvas'), {
   ssr: false,
@@ -104,6 +105,12 @@ interface AnalysisResult {
 
 const TRACE_STAGES = ['Validating address', 'Fetching transaction history', 'Tracing transaction paths', 'Identifying VASPs', 'Calculating confidence', 'Assessing risk'];
 const trunc = (addr: string) => (addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr);
+const parseUtcMs = (ts?: string | null): number => {
+  if (!ts) return Number.NaN;
+  const trimmed = ts.trim();
+  const hasZone = /([zZ]|[+-]\d{2}:?\d{2}|\bUTC\b)$/.test(trimmed);
+  return Date.parse(hasZone ? trimmed : `${trimmed}Z`);
+};
 
 // World-space constants — also used by GraphCanvas to position the camera.
 // Origin is the centre of the whole layout. y grows downward to match the
@@ -137,6 +144,7 @@ interface BuiltGraph {
   inWindowNodeCount: number;
   attributionOutsideWindow: boolean;
   attributionDate: string | null;
+  attributionIsFirstIncoming: boolean;
 }
 
 // Build the graph from the backend's full transaction graph
@@ -168,7 +176,7 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
     const withinTimeframe = (edge: BackendGraphEdge) => {
       if (cutoff.sinceMs == null) return true;
       if (edge.timestamp == null) return cutoff.keepNulls;
-      const t = Date.parse(edge.timestamp);
+      const t = parseUtcMs(edge.timestamp);
       if (Number.isNaN(t)) return cutoff.keepNulls;
       return t >= cutoff.sinceMs;
     };
@@ -187,15 +195,40 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
     const attrEdges = filteredEdges.filter(e => e.on_attribution_path === true);
     const attributionOutsideWindow = attrEdges.length > 0 && attrEdges.every(e => !withinTimeframe(e));
     let attributionDate: string | null = null;
+    let attrIncomingMs: number | null = null;
     if (attrEdges.length > 0) {
       const ts = attrEdges.map(e => e.timestamp).find((t): t is string => Boolean(t));
       if (ts) {
-        const parsed = Date.parse(ts);
+        const parsed = parseUtcMs(ts);
         if (!Number.isNaN(parsed)) {
           attributionDate = new Date(parsed).toISOString().slice(0, 10);
+          attrIncomingMs = parsed;
         }
       }
     }
+    // Item 12: Verify from actual full-history incoming timestamps whether the
+    // attribution tx is genuinely the target's first incoming tx before saying "first funding".
+    const rootAddrLower = (result.wallet_address ?? '').toLowerCase();
+    let minIncomingMs: number | null = null;
+    for (const edge of backendGraph?.edges ?? []) {
+      if ((edge.target ?? '').toLowerCase() !== rootAddrLower || !edge.timestamp) continue;
+      const ms = parseUtcMs(edge.timestamp);
+      if (!Number.isNaN(ms) && (minIncomingMs === null || ms < minIncomingMs)) {
+        minIncomingMs = ms;
+      }
+    }
+    let firstSeenMs: number | null = null;
+    if (result.wallet_info?.first_seen) {
+      const fs = parseUtcMs(result.wallet_info.first_seen);
+      if (!Number.isNaN(fs)) firstSeenMs = fs;
+    }
+    const attributionIsFirstIncoming = Boolean(
+      attrIncomingMs !== null
+      && minIncomingMs !== null
+      && attrIncomingMs <= minIncomingMs
+      && (firstSeenMs === null || attrIncomingMs <= firstSeenMs)
+      && attrEdges.some(e => (e.target ?? '').toLowerCase() === rootAddrLower)
+    );
     const referenced = new Set<string>();
     for (const edge of filteredEdges) { referenced.add(edge.source); referenced.add(edge.target); }
     const visibleBackend = backendNodes.filter(n => referenced.has(n.id) || n.id === rootNodeId);
@@ -264,6 +297,7 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
             isSanctioned: isSanctioned || (isRoot && Boolean(result.risk_assessment?.known_risk_match)),
             risk: nodeRisk,
             confidence: isVasp ? confidence : undefined,
+            vaspType: isVasp ? (node.vasp_type ?? result.attribution?.vasp_type ?? undefined) : undefined,
             balance: isRoot
               ? result.wallet_info?.balance
               : (typeof node.balance === 'number' ? node.balance : undefined),
@@ -357,6 +391,7 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
       inWindowNodeCount: inWindowNodeIds.size,
       attributionOutsideWindow,
       attributionDate,
+      attributionIsFirstIncoming,
     };
   }
 
@@ -394,6 +429,7 @@ function buildGraph(result: AnalysisResult, timeframe: Timeframe = DEFAULT_TIMEF
     inWindowNodeCount: nodes.length,
     attributionOutsideWindow: false,
     attributionDate: null,
+    attributionIsFirstIncoming: false,
   };
 }
 
@@ -452,6 +488,17 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
   const [layout, setLayout] = useState<GraphLayout>('radial');
   const [hubFilter, setHubFilter] = useState<'key' | 'all'>('key');
   const [showLabels, setShowLabels] = useState(true);
+  const [pathViewState, setPathViewState] = useState<{ active: boolean; visibleCount: number }>({
+    active: false,
+    visibleCount: 0,
+  });
+  const handlePathModeChange = useCallback((active: boolean, visibleCount: number) => {
+    setPathViewState(prev =>
+      prev.active === active && prev.visibleCount === visibleCount
+        ? prev
+        : { active, visibleCount }
+    );
+  }, []);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [phase, setPhase] = useState<'loading' | 'processing' | 'ready' | 'failed'>('loading');
   const [error, setError] = useState('');
@@ -581,10 +628,18 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
       date: graph.attributionDate,
       outsideWindow: graph.attributionOutsideWindow,
       timeframeLabel: tfLabel,
+      isFirstIncoming: graph.attributionIsFirstIncoming,
     };
   }, [result, graph, timeframe]);
 
   const vaspName = phase === 'ready' ? result?.attribution?.vasp_name : undefined;
+  const vaspEntity = phase === 'ready' && result?.attribution
+    ? formatVaspEntity({
+        vaspName: result.attribution.vasp_name,
+        vaspType: result.attribution.vasp_type,
+        address: result.attribution.vasp_address || result.attribution.deposit_address,
+      })
+    : null;
   const displayWallet = result?.wallet_address ?? id;
 
   return (
@@ -603,14 +658,16 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
                 </span>
                 {phase === 'ready' && graph && displayGraph && (
                   <span className="mono" data-testid="header-node-count" style={{ color: 'var(--ink-3)', textTransform: 'none', letterSpacing: 0 }}>
-                    {displayGraph.filtered
-                      ? `· ${displayGraph.shownCount} of ${displayGraph.totalCount} nodes shown`
-                      : `· ${graph.inWindowNodeCount} nodes · ${graph.inWindowEdgeCount} txs`}
+                    {pathViewState.active
+                      ? `· Path: ${pathViewState.visibleCount} of ${displayGraph.totalCount} nodes`
+                      : displayGraph.filtered
+                        ? `· ${displayGraph.shownCount} of ${displayGraph.totalCount} nodes shown`
+                        : `· ${graph.inWindowNodeCount} nodes · ${graph.inWindowEdgeCount} txs`}
                   </span>
                 )}
-                {vaspName && (
+                {vaspName && vaspEntity && (
                   <span className="mono" style={{ color: graph?.attributionOutsideWindow ? 'var(--warn)' : 'var(--good)', textTransform: 'none', letterSpacing: 0 }}>
-                    {result!.attribution!.direction === 'incoming' ? '←' : '→'} {vaspName} · {result!.attribution!.hops} hop{result!.attribution!.hops === 1 ? '' : 's'} · {Math.round(result!.attribution!.confidence_score)}%
+                    {result!.attribution!.direction === 'incoming' ? '←' : '→'} {vaspEntity.title} · {result!.attribution!.hops} hop{result!.attribution!.hops === 1 ? '' : 's'} · {Math.round(result!.attribution!.confidence_score)}%
                     {graph?.attributionOutsideWindow ? ` (outside ${TIMEFRAMES.find(t => t.key === timeframe)?.label ?? timeframe} window)` : ''}
                   </span>
                 )}
@@ -704,7 +761,7 @@ export default function AnalysisPage({ params }: { params: Promise<{ id: string 
               )}
               {phase === 'ready' && graph && displayGraph && (
                 displayGraph.nodes.length > 0
-                  ? <GraphCanvas nodes={displayGraph.nodes} edges={displayGraph.edges} layout={layout} showLabels={showLabels} pathMeta={pathMeta} onNodeClick={setSelected}/>
+                  ? <GraphCanvas nodes={displayGraph.nodes} edges={displayGraph.edges} layout={layout} showLabels={showLabels} pathMeta={pathMeta} onNodeClick={setSelected} onPathModeChange={handlePathModeChange}/>
                   : <div className="empty-state"><Network size={30} color="var(--ink-3)"/><span>No graph data available for this analysis.</span></div>
               )}
             </div>

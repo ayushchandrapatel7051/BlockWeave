@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from src.attribution.tracer import TransactionPath
 from src.attribution.vasp_matcher import VASPMatch
 from src.utils.logger import logger
+from src.utils.time_utils import ensure_utc, utc_now
 
 
 @dataclass
@@ -194,13 +195,17 @@ class ConfidenceScorer:
         """
         Calculate recency multiplier based on last verification time.
 
+        Accepts both timezone-aware and naive datetimes (legacy DB rows are
+        treated as UTC).
+
         Returns:
-            Multiplier (0.9 - 1.0)
+            Multiplier (0.85 - 1.0)
         """
         if not last_verified:
             return 0.95  # No verification data
 
-        days_since_verified = (datetime.utcnow() - last_verified).days
+        verified_utc = ensure_utc(last_verified)
+        days_since_verified = (utc_now() - verified_utc).days
 
         if days_since_verified <= 30:
             return 1.0  # Recently verified
@@ -298,7 +303,8 @@ class ConfidenceScorer:
         if not last_verified:
             return "Not verified"
 
-        days = (datetime.utcnow() - last_verified).days
+        verified_utc = ensure_utc(last_verified)
+        days = (utc_now() - verified_utc).days
 
         if days <= 30:
             return "Recently verified (< 1 month)"

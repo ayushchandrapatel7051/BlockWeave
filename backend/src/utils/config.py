@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     NEO4J_USER: str = Field(default="neo4j")
     NEO4J_PASSWORD: str = Field(default="neo4j_password")
     NEO4J_DATABASE: str = Field(default="blockchain")
+    NEO4J_CONNECT_TIMEOUT_SECONDS: float = Field(default=1.5)
 
     # Redis Cache
     REDIS_URL: str = Field(default="redis://localhost:6379/0")
@@ -44,6 +45,7 @@ class Settings(BaseSettings):
     # Blockchain API Keys
     BLOCKCYPHER_API_KEY: str = Field(default="")
     ETHERSCAN_API_KEY: str = Field(default="")
+    ETHERSCAN_KEYS_FILE: str = Field(default="eth.env")
     POLYGONSCAN_API_KEY: str = Field(default="")
     BSCSCAN_API_KEY: str = Field(default="")
     TRONGRID_API_KEY: str = Field(default="")
@@ -75,9 +77,12 @@ class Settings(BaseSettings):
     # Bounded Hop-2 Risk Exposure Scan (separate from VASP nearest-hop tracer)
     RISK_HOP2_SCAN_ENABLED: bool = Field(default=True)
     RISK_HOP2_TOP_N: int = Field(default=25)
-    RISK_HOP2_TX_LIMIT: int = Field(default=100)
+    RISK_HOP2_TX_LIMIT: int = Field(default=550)
+    RISK_HOP2_MAX_FANOUT: int = Field(default=500)
     RISK_HOP2_CACHE_TTL: int = Field(default=86400)
+    RISK_HOP2_CONTRACT_CACHE_TTL: int = Field(default=604800)
     RISK_HOP2_MIN_DELAY_SECONDS: float = Field(default=0.38)
+    RISK_HOP2_KEY_RPS: float = Field(default=1.78)
 
     # Machine Learning - behavioral anomaly detection
     # Master switch for behavioral ML scoring inside the risk engine.

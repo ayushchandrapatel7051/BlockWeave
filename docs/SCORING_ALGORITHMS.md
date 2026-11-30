@@ -358,12 +358,23 @@ score = severity_map.get(sanctioned.sanction_type, 85)
 
 **1-Hop Direct Mixer Contract Usage (`mixer_usage`):** `+40` base + `+5` per mixer transaction, capped at `+65` (e.g. direct deposits/interactions with Tornado Cash ETH/ERC-20 pools, Router, Proxy, or Railgun).
 
-**Bounded 2-Hop Exposure Scan (`src/risk/hop2_scanner.py`):** Because `TransactionTracer` stops early once the nearest VASP is found at hop 1, a separate bounded risk scanner expands only the top-`N` outgoing counterparties by ETH value (default `RISK_HOP2_TOP_N = 25`, verified VASPs skipped, rate-limited, cached in Redis for 24h) and emits lower-weighted 2-hop factors:
+**Bounded 2-Hop Exposure Scan (`src/risk/hop2_scanner.py`):** Because `TransactionTracer` stops early once the nearest VASP is found at hop 1, a separate bounded risk scanner expands only the top-`N` outgoing counterparties by native ETH value (default `RISK_HOP2_TOP_N = 25`, `RISK_HOP2_TX_LIMIT = 550`), parallelized across all configured Etherscan V2 keys via `KeyRateLimiter` and cached in Redis (24h for counterparty scans, 7d for `eth_getCode` contract checks). To avoid false-positive taint through shared infrastructure, the scanner skips:
+- Verified VASP addresses (`vasp_clusters.verified = true`)
+- Deployed smart contracts (`eth_getCode != "0x"`)
+- High-fan-out hubs exceeding `RISK_HOP2_MAX_FANOUT` unique counterparties in fetched transactions (default `500`)
+- Non-mixing auxiliary / governance / token contracts (e.g. `Tornado Cash: TORN Token`, `Tornado Cash: Governance`, `Relayer Registry`, `Donate`, `Multi-Sig`, `L1 Helper`) — only actual mixing contracts (`Tornado Cash: Router`, `Proxy`, `Old Proxy`, ETH/ERC-20 pool instances, and Railgun privacy contracts) trigger `mixer_exposure_2hop`.
 
 | 2-Hop Exposure Factor | Base | Increment | Cap | Severity |
 |-----------------------|------|-----------|-----|----------|
-| **Mixer exposure (2-hop)** (`mixer_exposure_2hop`) | +20 | +3 per additional dispersal address | +30 | Medium / High (≥25) |
-| **Sanctioned exposure (2-hop)** (`sanctioned_exposure_2hop`) | +15 | +3 per additional unique hop-2 sanctioned address | +25 | Medium |
+| **Mixer exposure (2-hop) — not evidence of involvement** (`mixer_exposure_2hop`) | +20 | +3 per additional dispersal address | +30 | Medium / High (≥25) |
+| **Sanctioned exposure (2-hop) — not evidence of involvement** (`sanctioned_exposure_2hop`) | +15 | +3 per additional unique hop-2 sanctioned address | +25 | Medium |
+
+> **Low-tier cap rule:** Because 2-hop exposure is circumstantial and **not evidence of involvement**, hop-2 factors alone cannot raise a wallet above the `"low"` risk tier (`score < 40`, capped at `39` whenever the wallet's pre-hop-2 deterministic + ML score is below `40` and no direct sanctions match exists).
+
+> **Evaluation & Limitations (Honest Scope):**
+> - The low-tier cap above was designed **after** inspecting the `173` `label=0` control wallets in `backend/data/risk_training_dataset_eth_v4.json` (reproducible via `backend/scripts/eval/eval_hop2_fp.py`). Accordingly, the resulting `0/173` tier-change figure is an **in-sample** measurement, not out-of-sample validation.
+> - Positive examples in the current dataset are directly sanctioned addresses, which already receive the `80`-point sanctions floor so the low-tier cap never applies to them. Hop-2's detection benefit on **unsanctioned-but-illicit** wallets is therefore currently unmeasured.
+> - **Summary:** Hop-2 false-positive impact is bounded by the cap; detection value is not yet evaluated.
 
 > **Scope note:** The hop-2 scan ranks outgoing counterparties by native ETH value only, so pure ERC-20 token dispersals are not covered by this scan.
 
@@ -477,6 +488,57 @@ Connected to sanctioned or flagged addresses:
 flagged_count = number_of_sanctioned_connected_addresses
 score = min(30, 10 + (flagged_count × 5))
 ```
+
+#### 7. Gas-Seeding Fan-Out & High-Value Dispersal (Ethereum)
+
+**Maximum Score:** 25 (`gas_seeding_fanout`: +15, `high_value_dispersal`: +25; mutually exclusive)
+
+Evaluated in `RiskScorer._check_high_value_dispersal()` on Ethereum (`chain == "ethereum"`) over outgoing native ETH transfers (`from_address == wallet`, `value > 0`) after spam/dust noise filtering (`filter_noise_transactions`). Detects peel-chain distribution, mule-wallet gas seeding, and large multi-recipient ETH dispersal bursts while avoiding single-recipient whale transfers.
+
+**Round-amount gas-seeding recipient definition:**
+An outgoing transfer qualifies as a round gas-seeding payout if:
+- `0.05 <= value <= 2.0` ETH,
+- `abs(value * 10 - round(value * 10)) <= 1e-4` (exact tenth-of-an-ETH increments, e.g. `0.1`, `0.2`, …, `2.0` ETH), and
+- `to_address` is non-empty and distinct from the wallet itself (deduplicated into `seed_recipients`).
+
+| Factor Type | Condition | Score | Severity | Precedence |
+|-------------|-----------|-------|----------|------------|
+| `high_value_dispersal` | Rolling 24h outflow `>= 500.0 ETH` across `>= 5` distinct recipients, **or** single outflow `>= 100.0 ETH` with `>= 4` distinct `seed_recipients` | +25 | High | Checked first |
+| `gas_seeding_fanout` | `high_value_dispersal` did not fire **and** `len(seed_recipients) >= 6` distinct addresses | +15 | Medium | Fallback |
+| Otherwise | — | +0 | Normal | — |
+
+**Code (`backend/src/risk/scoring.py`):**
+```python
+seed_recipients = {
+    tx.to_address.lower()
+    for tx in out_txs
+    if 0.05 <= float(tx.value) <= 2.0
+    and abs(float(tx.value) * 10 - round(float(tx.value) * 10)) <= 1e-4
+    and tx.to_address and tx.to_address.lower() != w
+}
+
+if (max_24h_vol >= 500.0 and max_24h_recipients >= 5) or (
+    max_out >= 100.0 and len(seed_recipients) >= 4
+):
+    return {"type": "high_value_dispersal", "score": 25, "severity": "high", ...}
+
+if len(seed_recipients) >= 6:
+    return {
+        "type": "gas_seeding_fanout",
+        "score": 15,
+        "severity": "medium",
+        "description": (
+            f"Repeated round-amount ETH fan-out to {len(seed_recipients)} distinct addresses "
+            "(consistent with mule-wallet gas seeding or peel-chain distribution)"
+        ),
+        "details": {
+            "round_payout_recipients": len(seed_recipients),
+            "total_outflow_eth": round(total_out, 4),
+        },
+    }
+```
+
+> **False-positive note:** Benign operational wallets (payroll, grants, multi-wallet self-funding, or retail users sending round `0.1–2.0 ETH` transfers to 6+ addresses) can trigger `gas_seeding_fanout` (`+15`). On its own this remains well within the `low` tier (`0–39`), and combined with the bounded 2-hop exposure cap cannot elevate a non-sanctioned wallet out of `low` without additional direct evidence.
 
 ## Behavioral Machine-Learning Risk Model
 

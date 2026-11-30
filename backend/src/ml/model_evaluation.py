@@ -11,7 +11,8 @@ import math
 import random
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from src.utils.time_utils import utc_iso_now
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -313,7 +314,7 @@ def run_python_vs_spark_benchmark(
         )
 
     result = {
-        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "generated_at": utc_iso_now(),
         "spark_master": spark.sparkContext.master,
         "spark_default_parallelism": spark.sparkContext.defaultParallelism,
         "measurement_type": "measured_local_benchmark",
@@ -512,7 +513,7 @@ def run_full_ml_training_and_evaluation(
     )
 
     full_report = {
-        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "generated_at": utc_iso_now(),
         "dataset_provenance": provenance,
         "supervised": supervised_report,
         "anomaly_detection": {

@@ -26,6 +26,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from src.utils.time_utils import utc_iso_now
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -614,7 +615,7 @@ class ParallelEthereumCollector:
 
     def _save_checkpoint_atomic(self, coordinator: BlockRangeCoordinator) -> None:
         payload = {
-            "updated_at": datetime.utcnow().isoformat() + "Z",
+            "updated_at": utc_iso_now(),
             "anchor_end_block": coordinator.anchor_end_block,
             "next_high_block": coordinator.next_high_block,
             "completed_block_ranges": coordinator.compress_completed_ranges(),
@@ -991,7 +992,7 @@ class ParallelEthereumCollector:
     # ------------------------------------------------------------------
     async def collect(self, resume: bool = True) -> Dict[str, Any]:
         """Execute parallel multi-key Ethereum transaction collection to Parquet."""
-        started_iso = datetime.utcnow().isoformat() + "Z"
+        started_iso = utc_iso_now()
         started_mono = time.monotonic()
 
         connector = aiohttp.TCPConnector(limit=32, limit_per_host=32, ttl_dns_cache=300)
@@ -1077,7 +1078,7 @@ class ParallelEthereumCollector:
 
         summary: Dict[str, Any] = {
             "started_at": started_iso,
-            "completed_at": datetime.utcnow().isoformat() + "Z",
+            "completed_at": utc_iso_now(),
             "duration_seconds": elapsed,
             "provider": "Etherscan API V2 (Ethereum Mainnet, chainid=1)",
             "endpoint": "module=proxy&action=eth_getBlockByNumber&boolean=true",

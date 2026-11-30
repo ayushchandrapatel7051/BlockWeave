@@ -7,7 +7,8 @@ activity trends, and dataset storage statistics directly from HDFS Parquet.
 from __future__ import annotations
 
 import time
-from datetime import datetime
+from datetime import datetime, timezone
+from src.utils.time_utils import utc_iso_now
 from typing import Any, Dict, Optional
 
 from src.bigdata.hdfs_client import HDFSClient, get_hdfs_client
@@ -40,7 +41,7 @@ def run_transaction_analytics_job(
         if total_tx == 0:
             storage_stats = hdfs.get_directory_stats(RAW_TRANSACTIONS_PARQUET_PATH)
             summary = {
-                "generated_at": datetime.utcnow().isoformat() + "Z",
+                "generated_at": utc_iso_now(),
                 "network_filter": network,
                 "total_transactions": 0,
                 "unique_wallets": 0,
@@ -120,7 +121,7 @@ def run_transaction_analytics_job(
     ingestion_state = processor.get_ingestion_state()
 
     summary = {
-        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "generated_at": utc_iso_now(),
         "network_filter": network,
         "total_transactions": int(total_tx),
         "unique_wallets": int(unique_wallets),

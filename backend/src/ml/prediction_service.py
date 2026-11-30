@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timezone
+from src.utils.time_utils import utc_iso_now
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -348,7 +349,7 @@ class WalletMLPredictionService:
             },
             "behavioural_features": clean_features,
             "models_loaded": models_status,
-            "evaluated_at": datetime.utcnow().isoformat() + "Z",
+            "evaluated_at": utc_iso_now(),
             "duration_seconds": round(time.perf_counter() - started, 4),
         }
 
