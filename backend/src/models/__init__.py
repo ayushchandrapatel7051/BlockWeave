@@ -3,7 +3,7 @@ SQLAlchemy models for the application.
 """
 from datetime import datetime, timezone
 from typing import Optional
-from sqlalchemy import Column, String, Integer, DateTime, Text, Boolean, ForeignKey, DECIMAL, JSON
+from sqlalchemy import Column, String, Integer, DateTime, Text, Boolean, ForeignKey, DECIMAL, JSON, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from sqlalchemy.types import TypeDecorator
@@ -90,6 +90,20 @@ class Case(Base):
     # cases.primary_analysis_id), so every relationship must name its FK.
     analyses = relationship("Analysis", back_populates="case", foreign_keys="Analysis.case_id")
     primary_analysis = relationship("Analysis", foreign_keys="Case.primary_analysis_id")
+
+
+class CaseActivity(Base):
+    """An analyst note, evidence snapshot or status transition on a case."""
+
+    __tablename__ = "case_activity_events"
+    __table_args__ = (UniqueConstraint("case_id", "event_key", name="uq_case_activity_event_key"),)
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    case_id = Column(UUID(as_uuid=True), ForeignKey("cases.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(24), nullable=False)
+    event_key = Column(String(160), nullable=True)
+    detail = Column(JSON, nullable=False)
+    created_at = Column(UTCDateTime, default=utc_now, nullable=False)
 
 
 class Analysis(Base):
@@ -202,3 +216,20 @@ class BigDataJob(Base):
     created_at = Column(UTCDateTime, default=utc_now)
     started_at = Column(UTCDateTime, nullable=True)
     completed_at = Column(UTCDateTime, nullable=True)
+
+
+class WatchlistWallet(Base):
+    """A wallet saved to the shared investigation workspace."""
+
+    __tablename__ = "watchlist_wallets"
+    __table_args__ = (UniqueConstraint("chain", "address", name="uq_watchlist_wallet_chain_address"),)
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    address = Column(String(255), nullable=False)
+    chain = Column(String(50), nullable=False)
+    label = Column(String(160), nullable=True)
+    analysis_id = Column(UUID(as_uuid=True), ForeignKey("analyses.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(UTCDateTime, nullable=False, default=utc_now)
+    updated_at = Column(UTCDateTime, nullable=False, default=utc_now, onupdate=utc_now)
+
+    analysis = relationship("Analysis")

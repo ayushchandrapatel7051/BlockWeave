@@ -1,4 +1,4 @@
-FROM node:20-alpine
+FROM node:22-alpine
 
 WORKDIR /app
 
@@ -14,6 +14,4 @@ COPY . .
 # Expose port
 EXPOSE 3000
 
-# Run the application
-# Use 'sh -c' to ensure proper command execution on all platforms
-CMD ["sh", "-c", "npm run dev"]
+CMD ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]

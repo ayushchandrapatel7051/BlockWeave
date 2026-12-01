@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Activity, Pause, Play, TrendingUp, ArrowRight, AlertCircle, ArrowUpRight, ArrowDownRight, AlertTriangle } from 'lucide-react';
+import { DataSource } from '@/components/layout/DataSource';
+import { WorkspaceHeader, WorkspaceMetrics } from '@/components/layout/WorkspaceHeader';
+import { Activity, Pause, Play, ArrowRight, AlertCircle, ArrowUpRight, ArrowDownRight, AlertTriangle } from 'lucide-react';
 
 type FeedItem = {
   id: string;
@@ -15,48 +17,38 @@ type FeedItem = {
   chain: string;
 };
 
+const eventTypes: FeedItem['type'][] = ['transfer', 'deposit', 'withdrawal', 'mixer', 'alert'];
+
+function generateSimulatedEvent(): FeedItem {
+  const chain = ['ETH', 'BTC', 'TRX'][Math.floor(Math.random() * 3)];
+  return {
+    id: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
+    timestamp: new Date(),
+    type: eventTypes[Math.floor(Math.random() * eventTypes.length)],
+    from: `0x${Math.random().toString(16).slice(2, 10)}...${Math.random().toString(16).slice(2, 6)}`,
+    to: `0x${Math.random().toString(16).slice(2, 10)}...${Math.random().toString(16).slice(2, 6)}`,
+    amount: Math.random() * 10,
+    currency: { ETH: 'ETH', BTC: 'BTC', TRX: 'USDT' }[chain] ?? 'ETH',
+    risk: Math.floor(Math.random() * 100),
+    chain,
+  };
+}
+
 export default function FeedsPage() {
   const [isPaused, setIsPaused] = useState(false);
   const [feeds, setFeeds] = useState<FeedItem[]>([]);
   const [filter, setFilter] = useState<'all' | 'high-risk' | 'mixer'>('all');
 
-  // Generate initial feed data
   useEffect(() => {
-    const generateFeed = (): FeedItem => ({
-      id: Date.now().toString() + Math.random(),
-      timestamp: new Date(),
-      type: ['transfer', 'deposit', 'withdrawal', 'mixer', 'alert'][Math.floor(Math.random() * 5)] as any,
-      from: `0x${Math.random().toString(16).slice(2, 10)}...${Math.random().toString(16).slice(2, 6)}`,
-      to: `0x${Math.random().toString(16).slice(2, 10)}...${Math.random().toString(16).slice(2, 6)}`,
-      amount: Math.random() * 10,
-      currency: ['ETH', 'BTC', 'USDT'][Math.floor(Math.random() * 3)],
-      risk: Math.floor(Math.random() * 100),
-      chain: ['ETH', 'BTC', 'TRX'][Math.floor(Math.random() * 3)],
-    });
-
-    setFeeds(Array.from({ length: 10 }, generateFeed));
+    setFeeds(Array.from({ length: 10 }, generateSimulatedEvent));
   }, []);
 
-  // Auto-refresh feed
   useEffect(() => {
     if (isPaused) return;
-
     const interval = setInterval(() => {
-      const newFeed: FeedItem = {
-        id: Date.now().toString() + Math.random(),
-        timestamp: new Date(),
-        type: ['transfer', 'deposit', 'withdrawal', 'mixer', 'alert'][Math.floor(Math.random() * 5)] as any,
-        from: `0x${Math.random().toString(16).slice(2, 10)}...${Math.random().toString(16).slice(2, 6)}`,
-        to: `0x${Math.random().toString(16).slice(2, 10)}...${Math.random().toString(16).slice(2, 6)}`,
-        amount: Math.random() * 10,
-        currency: ['ETH', 'BTC', 'USDT'][Math.floor(Math.random() * 3)],
-        risk: Math.floor(Math.random() * 100),
-        chain: ['ETH', 'BTC', 'TRX'][Math.floor(Math.random() * 3)],
-      };
-
-      setFeeds(prev => [newFeed, ...prev].slice(0, 50));
+      const event = generateSimulatedEvent();
+      setFeeds(previous => [event, ...previous].slice(0, 50));
     }, 2000);
-
     return () => clearInterval(interval);
   }, [isPaused]);
 
@@ -98,296 +90,91 @@ export default function FeedsPage() {
     mixers: feeds.filter(f => f.type === 'mixer').length,
   };
 
+  const filters = [
+    { value: 'all', label: 'All', count: stats.total },
+    { value: 'high-risk', label: 'High risk', count: stats.highRisk },
+    { value: 'mixer', label: 'Mixers', count: stats.mixers },
+  ] as const;
+
   return (
-    <main className="workspace" style={{ gridColumn: '2', gridRow: '2', display: 'flex', flexDirection: 'column' }}>
-      {/* Header */}
-      <div style={{ padding: '24px 32px', borderBottom: '1px solid var(--line)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '24px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <h1 style={{ fontSize: '28px', fontWeight: '600', color: 'var(--ink-0)' }}>
-              Live Transaction Feed
-            </h1>
-            {!isPaused && (
-              <span style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '4px 10px',
-                background: 'rgba(87, 199, 138, 0.15)',
-                border: '1px solid rgba(87, 199, 138, 0.3)',
-                borderRadius: '12px',
-                fontSize: '11px',
-                fontWeight: '600',
-                color: 'var(--good)',
-              }}>
-                <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--good)', animation: 'pulse 2s ease-in-out infinite' }} />
-                LIVE
+    <main className="workspace-page custom-scrollbar">
+      <div className="workspace-content">
+        <WorkspaceHeader
+          icon={Activity}
+          title="Transaction Feed"
+          description="Simulated transactions, alerts, and mixer activity."
+          actions={
+            <>
+              <span className={isPaused ? 'text-ink-2 mono' : 'text-warn mono'}>
+                {isPaused ? 'Paused' : 'Simulation running'}
               </span>
-            )}
-          </div>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button
-              className={`mini-button ${filter === 'all' ? 'active' : ''}`}
-              onClick={() => setFilter('all')}
-            >
-              All ({stats.total})
-            </button>
-            <button
-              className={`mini-button ${filter === 'high-risk' ? 'active' : ''}`}
-              onClick={() => setFilter('high-risk')}
-            >
-              High Risk ({stats.highRisk})
-            </button>
-            <button
-              className={`mini-button ${filter === 'mixer' ? 'active' : ''}`}
-              onClick={() => setFilter('mixer')}
-            >
-              Mixers ({stats.mixers})
-            </button>
-            <button
-              className="mini-button"
-              onClick={() => setIsPaused(!isPaused)}
-              style={{ minWidth: '90px' }}
-            >
-              {isPaused ? <Play size={12} /> : <Pause size={12} />}
-              {isPaused ? 'Resume' : 'Pause'}
-            </button>
-          </div>
-        </div>
-
-        {/* Stats Bar */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px' }}>
-          <div style={{
-            padding: '16px',
-            background: 'var(--bg-2)',
-            border: '1px solid var(--line)',
-            borderRadius: '8px',
-          }}>
-            <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--ink-3)', marginBottom: '6px', letterSpacing: '0.05em' }}>
-              TOTAL TRANSACTIONS
-            </div>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
-              <span style={{ fontSize: '24px', fontWeight: '600', color: 'var(--ink-0)' }}>
-                {stats.total}
-              </span>
-              <span style={{ fontSize: '12px', color: 'var(--good)', display: 'flex', alignItems: 'center', gap: '2px' }}>
-                <TrendingUp size={12} />
-                +14
-              </span>
-            </div>
-          </div>
-
-          <div style={{
-            padding: '16px',
-            background: 'var(--bg-2)',
-            border: '1px solid var(--line)',
-            borderRadius: '8px',
-          }}>
-            <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--ink-3)', marginBottom: '6px', letterSpacing: '0.05em' }}>
-              HIGH RISK
-            </div>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
-              <span style={{ fontSize: '24px', fontWeight: '600', color: 'var(--crit)' }}>
-                {stats.highRisk}
-              </span>
-              <span style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-                {((stats.highRisk / stats.total) * 100).toFixed(0)}%
-              </span>
-            </div>
-          </div>
-
-          <div style={{
-            padding: '16px',
-            background: 'var(--bg-2)',
-            border: '1px solid var(--line)',
-            borderRadius: '8px',
-          }}>
-            <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--ink-3)', marginBottom: '6px', letterSpacing: '0.05em' }}>
-              MIXER ACTIVITY
-            </div>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
-              <span style={{ fontSize: '24px', fontWeight: '600', color: 'var(--warn)' }}>
-                {stats.mixers}
-              </span>
-              <span style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-                detected
-              </span>
-            </div>
-          </div>
-
-          <div style={{
-            padding: '16px',
-            background: 'var(--bg-2)',
-            border: '1px solid var(--line)',
-            borderRadius: '8px',
-          }}>
-            <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--ink-3)', marginBottom: '6px', letterSpacing: '0.05em' }}>
-              AVG RISK SCORE
-            </div>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
-              <span style={{ fontSize: '24px', fontWeight: '600', color: 'var(--ink-0)' }}>
-                {feeds.length > 0 ? Math.round(feeds.reduce((acc, f) => acc + f.risk, 0) / feeds.length) : 0}
-              </span>
-              <span style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-                /100
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Feed List */}
-      <div style={{ flex: 1, overflow: 'auto', padding: '24px 32px' }} className="custom-scrollbar">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          {filteredFeeds.map(feed => (
-            <div
-              key={feed.id}
-              style={{
-                padding: '16px 20px',
-                background: 'var(--bg-1)',
-                border: `1px solid ${feed.risk >= 80 ? 'rgba(239, 76, 76, 0.3)' : 'var(--line)'}`,
-                borderRadius: '8px',
-                transition: 'all 0.15s',
-                cursor: 'pointer',
-                animation: 'slideIn 0.3s ease-out',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.background = 'var(--bg-2)';
-                e.currentTarget.style.borderColor = 'var(--accent)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background = 'var(--bg-1)';
-                e.currentTarget.style.borderColor = feed.risk >= 80 ? 'rgba(239, 76, 76, 0.3)' : 'var(--line)';
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                {/* Icon */}
-                <div style={{
-                  width: '40px',
-                  height: '40px',
-                  borderRadius: '8px',
-                  background: feed.risk >= 80 ? 'rgba(239, 76, 76, 0.15)' : feed.risk >= 60 ? 'rgba(245, 165, 36, 0.15)' : 'rgba(87, 199, 138, 0.15)',
-                  border: `1px solid ${feed.risk >= 80 ? 'rgba(239, 76, 76, 0.3)' : feed.risk >= 60 ? 'rgba(245, 165, 36, 0.3)' : 'rgba(87, 199, 138, 0.3)'}`,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: feed.risk >= 80 ? 'var(--crit)' : feed.risk >= 60 ? 'var(--warn)' : 'var(--good)',
-                  flexShrink: 0,
-                }}>
-                  {getTypeIcon(feed.type)}
-                </div>
-
-                {/* Details */}
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                    <span style={{
-                      fontSize: '11px',
-                      fontWeight: '600',
-                      color: 'var(--ink-0)',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.05em',
-                    }}>
-                      {feed.type}
-                    </span>
-                    <span className="chain" style={{ fontSize: '10px' }}>
-                      {feed.chain}
-                    </span>
-                    <span style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-                      {formatTimestamp(feed.timestamp)} ago
-                    </span>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
-                    <span className="mono" style={{ color: 'var(--ink-1)' }}>
-                      {feed.from}
-                    </span>
-                    <ArrowRight size={14} color="var(--ink-3)" />
-                    <span className="mono" style={{ color: 'var(--ink-1)' }}>
-                      {feed.to}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Amount */}
-                <div style={{ textAlign: 'right', minWidth: '120px' }}>
-                  <div className="mono" style={{
-                    fontSize: '15px',
-                    fontWeight: '600',
-                    color: 'var(--ink-0)',
-                    marginBottom: '2px',
-                  }}>
-                    {feed.amount.toFixed(4)} {feed.currency}
-                  </div>
-                  <div style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-                    ≈ ${(feed.amount * (feed.currency === 'BTC' ? 40000 : feed.currency === 'ETH' ? 2500 : 1)).toFixed(2)}
-                  </div>
-                </div>
-
-                {/* Risk Score */}
-                <div style={{
-                  width: '60px',
-                  height: '60px',
-                  borderRadius: '8px',
-                  background: feed.risk >= 80 ? 'rgba(239, 76, 76, 0.15)' : feed.risk >= 60 ? 'rgba(245, 165, 36, 0.15)' : 'rgba(87, 199, 138, 0.15)',
-                  border: `2px solid ${feed.risk >= 80 ? 'var(--crit)' : feed.risk >= 60 ? 'var(--warn)' : 'var(--good)'}`,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}>
-                  <span style={{
-                    fontSize: '20px',
-                    fontWeight: '700',
-                    color: feed.risk >= 80 ? 'var(--crit)' : feed.risk >= 60 ? 'var(--warn)' : 'var(--good)',
-                  }}>
-                    {feed.risk}
-                  </span>
-                  <span style={{ fontSize: '9px', color: 'var(--ink-3)', fontWeight: '600' }}>
-                    RISK
-                  </span>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {filteredFeeds.length === 0 && (
-          <div style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            height: '300px',
-            color: 'var(--ink-3)',
-          }}>
-            <Activity size={48} style={{ marginBottom: '16px', opacity: 0.5 }} />
-            <div style={{ fontSize: '15px', fontWeight: '500', marginBottom: '8px' }}>
-              No transactions to display
-            </div>
-            <div style={{ fontSize: '13px' }}>
-              Waiting for activity...
-            </div>
-          </div>
-        )}
-      </div>
-
-      <style>{`
-        @keyframes pulse {
-          0%, 100% { opacity: 1; }
-          50% { opacity: 0.5; }
-        }
-        @keyframes slideIn {
-          from {
-            opacity: 0;
-            transform: translateX(-10px);
+              <button className="btn-secondary" onClick={() => setIsPaused(!isPaused)}>
+                {isPaused ? <Play size={12} /> : <Pause size={12} />}
+                {isPaused ? 'Resume' : 'Pause'}
+              </button>
+            </>
           }
-          to {
-            opacity: 1;
-            transform: translateX(0);
-          }
-        }
-      `}</style>
+        />
+        <DataSource source="Simulated data" sample updatedAt={feeds[0]?.timestamp.toISOString()} timeLabel="Last generated" detail="Events, risk scores, and reference prices are generated for this preview." />
+        <WorkspaceMetrics metrics={[
+          { label: 'Transactions', value: stats.total },
+          { label: 'High risk', value: stats.highRisk, tone: 'crit' },
+          { label: 'Mixer activity', value: stats.mixers, tone: 'warn' },
+          { label: 'Average risk', value: feeds.length ? Math.round(feeds.reduce((acc, feed) => acc + feed.risk, 0) / feeds.length) : '—' },
+        ]} />
+        <section className="panel" aria-labelledby="transactions-title">
+          <div className="panel-header flex-wrap py-2">
+            <h2 id="transactions-title" className="panel-title"><i className="tick" aria-hidden="true">◆</i> Recent simulated events</h2>
+            <div className="workspace-actions" role="group" aria-label="Filter transactions">
+              {filters.map(({ value, label, count }) => (
+                <button
+                  key={value}
+                  className={`mini-button ${filter === value ? 'active' : ''}`}
+                  onClick={() => setFilter(value)}
+                  aria-pressed={filter === value}
+                >{label} ({count})</button>
+              ))}
+            </div>
+          </div>
+          {filteredFeeds.length ? (
+            <ul className="divide-y divide-line">
+              {filteredFeeds.map(feed => {
+                const tone = feed.risk >= 80 ? 'var(--crit)' : feed.risk >= 60 ? 'var(--warn)' : 'var(--good)';
+                const usd = feed.amount * (feed.currency === 'BTC' ? 40000 : feed.currency === 'ETH' ? 2500 : 1);
+                return (
+                  <li key={feed.id} className="feed-row hover:bg-bg-2">
+                    <span className="feed-icon" style={{ color: tone }}>{getTypeIcon(feed.type)}</span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <strong className="capitalize">{feed.type}</strong>
+                        <span className="chain text-warn">Simulated</span>
+                        <span className="chain mono">{feed.chain}</span>
+                        <span className="mono text-xs text-ink-2">{formatTimestamp(feed.timestamp)} ago</span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 text-ink-1">
+                        <span className="mono">{feed.from}</span>
+                        <ArrowRight size={12} aria-label="to" />
+                        <span className="mono">{feed.to}</span>
+                      </div>
+                    </div>
+                    <div className="feed-amount">
+                      <strong className="mono">{feed.amount.toFixed(4)} {feed.currency}</strong>
+                      <div className="text-xs text-ink-2">≈ ${usd.toFixed(2)}</div>
+                    </div>
+                    <span className="feed-risk mono" style={{ color: tone }}>Risk {feed.risk}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="workspace-empty">
+              <Activity size={24} />
+              <strong>{filter === 'all' ? 'Waiting for transactions' : 'No matching transactions'}</strong>
+              {filter !== 'all' && <button className="btn-secondary" onClick={() => setFilter('all')}>Show all transactions</button>}
+            </div>
+          )}
+        </section>
+      </div>
     </main>
   );
 }

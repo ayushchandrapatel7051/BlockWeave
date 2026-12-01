@@ -4,30 +4,32 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
+  ArrowRight,
+  ClipboardList,
+  FileSearch,
+  RefreshCw,
+  ScanLine,
   Briefcase,
   Download,
   Eye,
-  Filter,
   Plus,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
 import apiClient, { type CaseRecord } from '@/lib/api';
-import { DEFAULT_TIMEFRAME, isTimeframe, type Timeframe } from '@/lib/timeframe';
+import { DataSource } from '@/components/layout/DataSource';
+import { WorkspaceHeader, WorkspaceMetrics } from '@/components/layout/WorkspaceHeader';
 import CreateCaseFromScratchModal from '@/components/cases/CreateCaseFromScratchModal';
 
 type StatusFilter = CaseRecord['status'] | 'all' | 'draft';
 
-// Status filter options for the dropdown. The "draft" entry highlights
-// in red because it's a higher-priority queue for analysts (un-claimed
-// cases that still need an owner).
-const STATUSES: Array<{ key: StatusFilter; label: string; red?: boolean }> = [
+const STATUSES: Array<{ key: StatusFilter; label: string }> = [
   { key: 'all', label: 'All Status' },
   { key: 'open', label: 'Active' },
   { key: 'investigation', label: 'In Progress' },
   { key: 'closed', label: 'Closed' },
-  { key: 'draft', label: 'Draft (no owner)', red: true },
+  { key: 'draft', label: 'Unassigned' },
 ];
 
 // Map a backend case record to the row shape the table needs. Pulled out of
@@ -95,10 +97,12 @@ function CasesInner() {
   const searchParams = useSearchParams();
 
   const [cases, setCases] = useState<CaseRecord[] | null>(null);
+  const [checkedAt, setCheckedAt] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [previewCaseId, setPreviewCaseId] = useState<string | null>(null);
   const [focusedCaseId, setFocusedCaseId] = useState<string | null>(null);
   const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -112,8 +116,8 @@ function CasesInner() {
   // Re-fetch whenever the search query or status filter changes. Debounce
   // the text input so we don't hammer the backend on every keystroke.
   useEffect(() => {
+    let cancelled = false;
     const handle = setTimeout(() => {
-      let cancelled = false;
       setLoading(true);
       setError(null);
       apiClient
@@ -126,6 +130,7 @@ function CasesInner() {
         .then(res => {
           if (cancelled) return;
           setCases(res.cases);
+          setCheckedAt(new Date().toISOString());
           setLoading(false);
         })
         .catch(err => {
@@ -135,11 +140,11 @@ function CasesInner() {
           setCases([]);
           setLoading(false);
         });
-      return () => {
-        cancelled = true;
-      };
     }, 200);
-    return () => clearTimeout(handle);
+    return () => {
+      cancelled = true;
+      clearTimeout(handle);
+    };
   }, [searchQuery, statusFilter, refreshTick]);
 
   // The analysis-page toast links here with ?focus=<case-id>; scroll the row
@@ -164,29 +169,15 @@ function CasesInner() {
       total,
       active: cases?.filter(c => c.status === 'open').length ?? 0,
       critical: cases?.filter(c => c.priority === 'critical').length ?? 0,
-      closed: cases?.filter(c => c.status === 'closed').length ?? 0,
+      inProgress: cases?.filter(c => c.status === 'investigation').length ?? 0,
     };
   }, [cases]);
 
-  // Build the URL to reopen the case's transaction graph. We carry the
-  // saved timeframe back through so the graph loads with the same window
-  // the analyst was viewing when they saved the case.
-  const analysisUrl = useCallback(
-    (c: CaseRecord): string | null => {
-      const analysisId = c.primary_analysis_id ?? c.analysis?.analysis_id;
-      if (!analysisId) return null;
-      const tf: Timeframe = isTimeframe(c.timeframe) ? c.timeframe : DEFAULT_TIMEFRAME;
-      return `/analysis/${analysisId}?timeframe=${tf}`;
-    },
-    []
-  );
-
   const viewCase = useCallback(
     (c: CaseRecord) => {
-      const url = analysisUrl(c);
-      if (url) router.push(url);
+      router.push(`/cases/${c.id}`);
     },
-    [analysisUrl, router]
+    [router]
   );
 
   const downloadCase = useCallback(async (c: CaseRecord) => {
@@ -227,148 +218,116 @@ function CasesInner() {
     }
   }, []);
 
+  const hasFilters = searchQuery.trim() !== '' || statusFilter !== 'all';
+  const preview = rows.find(row => row.record.id === (previewCaseId ?? focusedCaseId)) ?? rows[0];
+  const clearFilters = () => {
+    setSearchQuery('');
+    setStatusFilter('all');
+  };
+
   return (
-    <main
-      className="workspace"
-      style={{ gridColumn: '2', gridRow: '2', display: 'block', overflow: 'auto' }}
-    >
-      <div className="h-full flex flex-col bg-bg-0">
-        <div className="p-6 border-b border-line">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18 }}>
-            <Briefcase size={20} color="var(--accent)" />
-            <h1 className="text-2xl font-bold text-ink-0">Case Management</h1>
-          </div>
-          <p style={{ color: 'var(--ink-3)', fontSize: 13, marginBottom: 22, maxWidth: 640 }}>
-            Create a case directly from a wallet address, or from a wallet
-            investigation on the analysis page. Search by case number, wallet,
-            owner name or VASP. Newly saved cases appear here automatically
-            and survive a page refresh.
-          </p>
-
-          <div className="grid grid-cols-4 gap-4 mb-6">
-            <div className="panel p-4">
-              <div className="text-xs text-ink-3 mb-1">TOTAL CASES</div>
-              <div className="text-2xl font-semibold text-ink-0">{stats.total}</div>
+    <main className="workspace-page custom-scrollbar">
+      <div className="workspace-content investigator-page">
+        <WorkspaceHeader
+          icon={Briefcase}
+          title="Case Management"
+          description="Review wallet investigations, collect evidence, and prepare case reports."
+          actions={
+            <>
+              <button className="btn-secondary" onClick={() => setRefreshTick(tick => tick + 1)} disabled={loading} aria-label="Refresh cases">
+                <RefreshCw size={14} /> Refresh
+              </button>
+              <button type="button" className="btn-primary" onClick={() => setCreateOpen(true)} disabled={Boolean(error)}>
+                <Plus size={15} /> Create Case
+              </button>
+            </>
+          }
+        />
+        {!error && checkedAt && <DataSource source="Workspace cases" updatedAt={checkedAt} />}
+        <WorkspaceMetrics metrics={[
+          { label: hasFilters ? 'Matching cases' : 'All cases', value: cases && !error ? stats.total : '—' },
+          { label: 'Active', value: cases && !error ? stats.active : '—', tone: 'info' },
+          { label: 'In progress', value: cases && !error ? stats.inProgress : '—', tone: 'warn' },
+          { label: 'Critical priority', value: cases && !error ? stats.critical : '—', tone: 'crit' },
+        ]} />
+        <div className="case-workspace-grid">
+          <section className="panel case-workspace-table" aria-label="Investigations">
+            <div className="explorer-bar">
+              <div className="flex items-center gap-2">
+                <h2 className="font-semibold">Investigation queue</h2>
+                {cases && !error && <span className="chain mono">{rows.length} CASES</span>}
+              </div>
+              <span className={error ? 'text-crit text-xs' : 'text-ink-2 text-xs'}>
+                {loading ? 'Refreshing…' : error ? 'Service unavailable' : 'Case service connected'}
+              </span>
             </div>
-            <div className="panel p-4">
-              <div className="text-xs text-ink-3 mb-1">ACTIVE</div>
-              <div className="text-2xl font-semibold text-info">{stats.active}</div>
-            </div>
-            <div className="panel p-4">
-              <div className="text-xs text-ink-3 mb-1">CRITICAL</div>
-              <div className="text-2xl font-semibold text-crit">{stats.critical}</div>
-            </div>
-            <div className="panel p-4">
-              <div className="text-xs text-ink-3 mb-1">CLOSED</div>
-              <div className="text-2xl font-semibold text-ink-2">{stats.closed}</div>
-            </div>
-          </div>
-
-          <div className="flex gap-3">
-            <div className="flex-1 relative">
-              <Search
-                size={16}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"
-              />
-              <input
-                type="text"
-                placeholder="Search cases, wallets, VASPs, owners..."
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                className="themed-input w-full"
-                style={{ paddingLeft: 36 }}
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              title="Run a wallet analysis and save it as a new case"
-              className="btn-primary"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                height: 40,
-                padding: '0 16px',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              <Plus size={15} /> Create Case
-            </button>
-            <select
-              value={statusFilter}
-              onChange={e => setStatusFilter(e.target.value as typeof statusFilter)}
-              className="themed-select"
-            >
-              {STATUSES.map(opt => (
-                <option
-                  key={opt.key}
-                  value={opt.key}
-                  style={opt.red ? { color: '#ef4c4c', fontWeight: 600 } : undefined}
-                >
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="mini-button"
-              onClick={() => {
-                setSearchQuery('');
-                setStatusFilter('all');
-              }}
-              disabled={!searchQuery && statusFilter === 'all'}
-              title="Clear filters"
-              style={{
-                height: 40,
-                padding: '0 16px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                fontSize: 13,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              <Filter size={14} /> Clear
-            </button>
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-auto custom-scrollbar p-6">
-          <div className="panel">
-            {error && (
-              <div style={{ padding: 16, color: 'var(--crit)', fontSize: 13 }}>{error}</div>
-            )}
-            {downloadError && (
-              <div
-                style={{
-                  padding: 12,
-                  margin: 16,
-                  background: 'rgba(255, 64, 80, .12)',
-                  border: '1px solid rgba(255, 64, 80, .35)',
-                  borderRadius: 5,
-                  color: 'var(--crit)',
-                  fontSize: 13,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                }}
-              >
-                <AlertTriangle size={14} />
-                {downloadError}
-                <button
-                  type="button"
-                  className="icon-button"
-                  style={{ marginLeft: 'auto' }}
-                  onClick={() => setDownloadError(null)}
-                  aria-label="Dismiss"
-                >
-                  <X size={12} />
-                </button>
+            {!error && (
+              <div className="case-queue-tools">
+                <div className="case-filter-tabs" role="group" aria-label="Filter by case status">
+                  {STATUSES.map(option => (
+                    <button key={option.key} className="mini-button" aria-pressed={statusFilter === option.key} onClick={() => setStatusFilter(option.key)}>
+                      {option.key === 'all' ? 'All cases' : option.key === 'draft' ? 'Unassigned' : option.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="workspace-search">
+                  <Search size={15} aria-hidden="true" />
+                  <input type="search" className="themed-input" aria-label="Search cases" placeholder="Case number, wallet, VASP, or owner…" value={searchQuery} onChange={event => setSearchQuery(event.target.value)} />
+                </div>
               </div>
             )}
+          {downloadError && (
+            <div
+              style={{
+                padding: 12,
+                margin: 16,
+                background: 'rgba(255, 64, 80, .12)',
+                border: '1px solid rgba(255, 64, 80, .35)',
+                borderRadius: 5,
+                color: 'var(--crit)',
+                fontSize: 13,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <AlertTriangle size={14} />
+              {downloadError}
+              <button
+                type="button"
+                className="icon-button"
+                style={{ marginLeft: 'auto' }}
+                onClick={() => setDownloadError(null)}
+                aria-label="Dismiss"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
 
-            <table className="w-full">
+          {error ? (
+            <div className="workspace-service-state" role="alert">
+              <span className="workspace-service-icon"><AlertTriangle size={22} aria-hidden="true" /></span>
+              <h3>Case service unavailable</h3>
+              <p>{error}</p>
+              <button className="btn-secondary" onClick={() => setRefreshTick(tick => tick + 1)}><RefreshCw size={14} /> Retry connection</button>
+            </div>
+          ) : loading && !cases ? (
+            <div className="workspace-service-state" role="status"><h3>Loading investigations…</h3></div>
+          ) : !rows.length ? (
+            <div className="workspace-service-state">
+              <span className="workspace-service-icon"><ClipboardList size={22} aria-hidden="true" /></span>
+              <h3>{hasFilters ? 'No cases match your filters' : 'Start your first investigation'}</h3>
+              <p>{hasFilters ? 'Clear the search and status filters to see your full queue.' : 'Enter a wallet address to trace activity. Save the investigation with an owner and a timeframe so it is easy to find again.'}</p>
+              {hasFilters ? (
+                <button className="btn-secondary" onClick={clearFilters}>Clear filters</button>
+              ) : (
+                <button className="btn-primary" onClick={() => setCreateOpen(true)}><Plus size={15} /> Create Case</button>
+              )}
+            </div>
+          ) : (
+          <div className="workspace-table-scroll">
+            <table className="workspace-table">
               <thead className="border-b border-line">
                 <tr>
                   <th className="text-left p-4 text-xs font-semibold text-ink-3 uppercase">Risk</th>
@@ -382,31 +341,10 @@ function CasesInner() {
                 </tr>
               </thead>
               <tbody>
-                {loading && (
-                  <tr>
-                    <td colSpan={8} className="p-8 text-center text-ink-3 text-sm">
-                      Loading cases…
-                    </td>
-                  </tr>
-                )}
-                {!loading && rows.length === 0 && !error && (
-                  <tr>
-                    <td colSpan={8} className="p-8 text-center text-ink-3 text-sm">
-                      <Briefcase size={28} style={{ opacity: 0.5, marginBottom: 8 }} />
-                      <div>No cases yet.</div>
-                      <div style={{ marginTop: 6, fontSize: 12, color: 'var(--ink-3)' }}>
-                        Use the Create Case button above to analyze a
-                        wallet and save it as a case.
-                      </div>
-                    </td>
-                  </tr>
-                )}
-                {!loading &&
-                  rows.map(row => {
+                {rows.map(row => {
                     const tone = statusTone(row.status);
                     const pTone = priorityTone(row.priority);
-                    const isFocused = focusedCaseId === row.record.id;
-                    const canOpen = Boolean(analysisUrl(row.record));
+                    const isFocused = preview?.record.id === row.record.id;
                     const isDownloading = downloadingId === row.record.id;
                     const isDeleting = deletingId === row.record.id;
                     return (
@@ -415,7 +353,7 @@ function CasesInner() {
                         ref={el => {
                           rowRefs.current[row.record.id] = el;
                         }}
-                        className="border-b border-line hover:bg-bg-2 cursor-pointer transition-colors"
+                        className="cursor-pointer border-b border-line hover:bg-bg-2"
                         style={
                           isFocused
                             ? {
@@ -465,9 +403,17 @@ function CasesInner() {
                           )}
                         </td>
                         <td className="p-4">
-                          <div className="mono text-sm font-semibold text-ink-0">
+                          <button
+                            className="mono text-left text-sm font-semibold hover:text-accent"
+                            aria-label={`Preview case ${row.caseNumber}`}
+                            aria-pressed={isFocused}
+                            onClick={event => {
+                              event.stopPropagation();
+                              setPreviewCaseId(row.record.id);
+                            }}
+                          >
                             {row.caseNumber}
-                          </div>
+                          </button>
                           <div className="text-xs text-ink-3" style={{ marginTop: 2 }}>
                             {row.owner}
                             {row.record.timeframe ? ` · ${row.record.timeframe}` : ''}
@@ -508,12 +454,7 @@ function CasesInner() {
                                 e.stopPropagation();
                                 viewCase(row.record);
                               }}
-                              disabled={!canOpen}
-                              title={
-                                canOpen
-                                  ? 'Open the transaction graph for this case'
-                                  : 'No analysis linked to this case yet'
-                              }
+                              title="Open case workspace"
                               aria-label="View case"
                             >
                               <Eye size={14} />
@@ -556,13 +497,42 @@ function CasesInner() {
               </tbody>
             </table>
           </div>
+          )}
+          </section>
+
+          <aside className="panel case-review-panel" aria-label={preview && !error ? 'Case preview' : 'Investigation workflow'}>
+            <div className="explorer-bar"><h2 className="font-semibold">{preview && !error ? 'Case preview' : 'Investigation workflow'}</h2></div>
+            {preview && !error ? (
+              <div className="p-4">
+                <span className="mono text-xs text-accent">{preview.caseNumber}</span>
+                <h3 className="mt-1 text-balance break-words text-base font-semibold">{preview.title}</h3>
+                <dl className="explorer-facts">
+                  <div><dt>Owner</dt><dd>{preview.owner}</dd></div>
+                  <div><dt>Priority</dt><dd className="capitalize" style={{ color: priorityTone(preview.priority).color }}>{preview.priority}</dd></div>
+                  <div><dt>Risk score</dt><dd className="mono">{preview.risk != null ? preview.risk + '/100' : '—'}</dd></div>
+                  <div><dt>Provider</dt><dd>{preview.vasp ?? '—'}</dd></div>
+                  <div><dt>Timeframe</dt><dd className="mono">{preview.record.timeframe ?? '—'}</dd></div>
+                  <div><dt>Created (UTC)</dt><dd className="mono">{formatDate(preview.createdAt)}</dd></div>
+                </dl>
+                <button className="btn-secondary mt-4" onClick={() => viewCase(preview.record)}>
+                  Open case workspace <ArrowRight size={14} />
+                </button>
+              </div>
+            ) : (
+              <ol className="case-workflow">
+                <li><ScanLine size={16} /><div><strong>Trace a wallet</strong><p>Start from an address and a chain.</p></div></li>
+                <li><FileSearch size={16} /><div><strong>Review the analysis</strong><p>Inspect counterparties, risk, and attribution.</p></div></li>
+                <li><ClipboardList size={16} /><div><strong>Build the case</strong><p>Pin relevant transfers, record findings, and draft a report.</p></div></li>
+              </ol>
+            )}
+          </aside>
         </div>
       </div>
 
       <CreateCaseFromScratchModal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        onCreated={() => setRefreshTick(t => t + 1)}
+        onCreated={viewCase}
       />
     </main>
   );
@@ -575,10 +545,7 @@ export default function CasesPage() {
   return (
     <Suspense
       fallback={
-        <main
-          className="workspace"
-          style={{ gridColumn: '2', gridRow: '2', display: 'grid', placeItems: 'center' }}
-        >
+        <main className="workspace-page grid place-items-center">
           <span style={{ color: 'var(--ink-3)' }}>Loading cases…</span>
         </main>
       }

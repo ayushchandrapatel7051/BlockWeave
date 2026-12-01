@@ -1,0 +1,112 @@
+.navigation {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.navGroup { position: relative; }
+
+.navTrigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 9px;
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--ink-1);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.navTrigger:hover, .navTrigger[aria-expanded='true'] {
+  background: var(--bg-3);
+  color: var(--ink-0);
+}
+
+.navTrigger[data-active='true'], .navTrigger[aria-current='page'] {
+  color: var(--accent);
+  background: rgba(245, 165, 36, .08);
+  border-color: rgba(245, 165, 36, .16);
+}
+
+.navMenu {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 7px);
+  inset-inline-start: 0;
+  width: 202px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--bg-1);
+  box-shadow: 0 14px 32px #0009;
+}
+
+.navMenu a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px;
+  border-radius: 5px;
+  color: var(--ink-1);
+  text-decoration: none;
+}
+
+.navMenu a:hover { background: var(--bg-3); color: var(--ink-0); }
+.navMenu a[aria-current='page'] { background: var(--bg-2); color: var(--accent); }
+.mobileSettings:global(.icon-button) { display: none; }
+
+.serviceStatus { display: inline-flex; align-items: center; gap: 6px; }
+.serviceStatus::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.serviceStatus[data-status='online'] { color: var(--good); }
+.serviceStatus[data-status='offline'] { color: var(--warn); }
+
+.searchDialog {
+  width: min(610px, calc(100vw - 28px));
+  max-width: none;
+  max-height: 88dvh;
+  margin: min(12dvh, 92px) auto auto;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  background: var(--bg-1);
+  color: var(--ink-0);
+  box-shadow: 0 24px 90px #000b;
+}
+
+.searchDialog::backdrop { background: rgba(4, 6, 8, .72); backdrop-filter: blur(3px); }
+.searchContent { display: flex; flex-direction: column; max-height: min(650px, 84dvh); }
+.searchField { display: flex; align-items: center; gap: 12px; padding: 14px 17px; border-bottom: 1px solid var(--line); color: var(--accent); }
+.searchField input { flex: 1; min-width: 0; height: 32px; background: transparent; color: var(--ink-0); border: 0; outline: 0; font-size: 16px; }
+.searchField input::placeholder { color: var(--ink-2); }
+.searchField button { color: var(--ink-1); flex-shrink: 0; }
+.searchField button:focus-visible { outline: 2px solid var(--accent); }
+.searchStatus { padding: 12px 17px; color: var(--ink-1); }
+.searchResults { padding: 6px 8px 10px; overflow: auto; overscroll-behavior: contain; }
+.resultLabel { padding: 10px 9px 5px; color: var(--ink-2); font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .08em; }
+.resultRow { display: flex; align-items: center; gap: 10px; min-height: 51px; padding: 6px 9px; border-radius: 6px; color: var(--ink-1); cursor: pointer; }
+.resultRow[aria-selected='true'], .resultRow:hover { background: var(--bg-3); color: var(--ink-0); }
+.resultIcon { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border: 1px solid var(--line-strong); border-radius: 7px; color: var(--accent); }
+.resultText { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.resultText strong, .resultText small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.resultText small { color: var(--ink-1); font-size: 11px; }
+.searchHint { display: flex; flex-wrap: wrap; gap: 14px; padding: 11px 17px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 11px; }
+
+@media (max-width: 700px) {
+  .navigation { grid-column: 1 / -1; justify-content: space-between; padding-bottom: 7px; }
+  .navTrigger { padding-inline: clamp(2px, 1.35vw, 9px); font-size: clamp(11px, 3.1vw, 13px); }
+  .navGroup:last-child .navMenu { inset-inline: auto 0; }
+  .mobileSettings:global(.icon-button) { display: grid; }
+  .searchHint { display: none; }
+}
+
+@media (max-width: 360px) {
+  .navigation { gap: 2px; }
+  .navTrigger { gap: 2px; }
+  .navTrigger svg { display: none; }
+}

@@ -1,201 +1,213 @@
 'use client';
 
-import { BookOpen, Search, Building2, Shield, Globe } from 'lucide-react';
-import { useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, BookOpen, Building2, ChevronRight, Network, Search } from 'lucide-react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { DataSource, formatDataTime } from '@/components/layout/DataSource';
+import { WorkspaceHeader, WorkspaceMetrics } from '@/components/layout/WorkspaceHeader';
+import { RegistrySource } from '@/components/providers/RegistrySource';
+import apiClient, { type ProviderCoverage, type ProviderDetails, type ProviderDirectory } from '@/lib/api';
+import styles from './page.module.css';
 
-type VASPEntry = {
-  id: string;
-  name: string;
-  type: string;
-  country: string;
-  riskLevel: 'low' | 'medium' | 'high' | 'critical';
-  walletCount: number;
-};
+const pageSize = 20;
+const number = new Intl.NumberFormat('en-US');
+const chainNames: Record<string, string> = { ethereum: 'Ethereum', bitcoin: 'Bitcoin', tron: 'TRON' };
 
-export default function KnowledgePage() {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterType, setFilterType] = useState('all');
+function label(value: string) {
+  return chainNames[value] ?? value.replaceAll('_', ' ');
+}
 
-  const vasps: VASPEntry[] = [
-    {
-      id: '1',
-      name: 'Binance',
-      type: 'Exchange',
-      country: 'Global',
-      riskLevel: 'low',
-      walletCount: 1247,
-    },
-    {
-      id: '2',
-      name: 'Coinbase',
-      type: 'Exchange',
-      country: 'United States',
-      riskLevel: 'low',
-      walletCount: 892,
-    },
-    {
-      id: '3',
-      name: 'Tornado.cash',
-      type: 'Mixer',
-      country: 'Unknown',
-      riskLevel: 'critical',
-      walletCount: 456,
-    },
-    {
-      id: '4',
-      name: 'Garantex',
-      type: 'Exchange',
-      country: 'Russia',
-      riskLevel: 'high',
-      walletCount: 234,
-    },
-    {
-      id: '5',
-      name: 'Kraken',
-      type: 'Exchange',
-      country: 'United States',
-      riskLevel: 'low',
-      walletCount: 678,
-    },
-  ];
+function coverage(provider: ProviderCoverage, chain: string) {
+  const rows = chain ? [provider.chains[chain]].filter(Boolean) : Object.values(provider.chains);
+  return rows.reduce((totals, row) => ({
+    wallets: totals.wallets + row.wallet_count, verified: totals.verified + row.verified_count,
+  }), { wallets: 0, verified: 0 });
+}
 
-  const filteredVASPs = vasps.filter(vasp => {
-    const matchesSearch =
-      vasp.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      vasp.country.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesType = filterType === 'all' || vasp.type.toLowerCase() === filterType;
-    return matchesSearch && matchesType;
-  });
+function ProviderWallets({ provider, chain, onClose, headingRef }: {
+  provider: ProviderCoverage;
+  chain: string;
+  onClose: () => void;
+  headingRef: React.Ref<HTMLHeadingElement>;
+}) {
+  const [page, setPage] = useState(0);
+  const [attempt, setAttempt] = useState(0);
+  const query = `${attempt}:${page}`;
+  const [result, setResult] = useState<{ query: string; data?: ProviderDetails }>();
+  const data = result?.query === query ? result.data : undefined;
+  const failed = result?.query === query && !data;
 
-  const getRiskColor = (level: string) => {
-    switch (level) {
-      case 'critical':
-        return 'var(--crit)';
-      case 'high':
-        return 'var(--warn)';
-      case 'medium':
-        return 'var(--info)';
-      default:
-        return 'var(--good)';
-    }
-  };
+  useEffect(() => {
+    const controller = new AbortController();
+    apiClient.getProviderDetails(provider.name, controller.signal, { chain: chain || undefined, offset: page * pageSize, limit: pageSize })
+      .then(data => { if (!controller.signal.aborted) setResult({ query, data }); })
+      .catch(() => { if (!controller.signal.aborted) setResult({ query }); });
+    return () => controller.abort();
+  }, [provider.name, chain, page, query]);
 
   return (
-    <main className="workspace" style={{ gridColumn: '2', gridRow: '2', display: 'block', overflow: 'auto' }}>
-      <div className="h-full flex flex-col bg-bg-0">
-      <div className="p-6 border-b border-line">
-        <h1 className="text-2xl font-bold text-ink-0 mb-6 flex items-center gap-3">
-          <BookOpen size={28} color="var(--accent)" />
-          Knowledge Base
-        </h1>
-
-        <div className="grid grid-cols-3 gap-4 mb-6">
-          <div className="panel p-4">
-            <div className="flex items-center gap-3 mb-2">
-              <Building2 size={18} color="var(--accent)" />
-              <div className="text-xs text-ink-3">TRACKED VASPs</div>
-            </div>
-            <div className="text-2xl font-semibold text-ink-0">{vasps.length}</div>
-          </div>
-          <div className="panel p-4">
-            <div className="flex items-center gap-3 mb-2">
-              <Shield size={18} color="var(--crit)" />
-              <div className="text-xs text-ink-3">HIGH RISK</div>
-            </div>
-            <div className="text-2xl font-semibold text-crit">
-              {vasps.filter(v => v.riskLevel === 'high' || v.riskLevel === 'critical').length}
-            </div>
-          </div>
-          <div className="panel p-4">
-            <div className="flex items-center gap-3 mb-2">
-              <Globe size={18} color="var(--info)" />
-              <div className="text-xs text-ink-3">COUNTRIES</div>
-            </div>
-            <div className="text-2xl font-semibold text-ink-0">
-              {new Set(vasps.map(v => v.country)).size}
-            </div>
-          </div>
+    <section className={`panel ${styles.detail}`} aria-labelledby="provider-wallets-heading">
+      <div className={styles.detailHeader}>
+        <div>
+          <h2 id="provider-wallets-heading" ref={headingRef} tabIndex={-1}>{provider.name}</h2>
+          <p>{chain ? `${label(chain)} wallet registry` : 'Wallet registry'}</p>
         </div>
-
-        <div className="flex gap-3">
-          <div className="flex-1 relative">
-            <Search
-              size={16}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"
-            />
-            <input
-              type="text"
-              placeholder="Search VASPs, entities..."
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              className="w-full h-10 pl-10 pr-4 bg-bg-2 border border-line-strong rounded text-sm text-ink-0 outline-none focus:border-accent transition-colors"
-            />
-          </div>
-          <select
-            value={filterType}
-            onChange={e => setFilterType(e.target.value)}
-            className="h-10 px-4 bg-bg-2 border border-line-strong rounded text-sm text-ink-0 outline-none focus:border-accent"
-          >
-            <option value="all">All Types</option>
-            <option value="exchange">Exchange</option>
-            <option value="mixer">Mixer</option>
-            <option value="wallet">Wallet Provider</option>
-          </select>
-        </div>
+        <button className="mini-button" onClick={onClose}><ArrowLeft size={13} aria-hidden="true" /> Directory</button>
       </div>
-
-      <div className="flex-1 overflow-auto custom-scrollbar p-6">
-        <div className="panel">
-          <table className="w-full">
-            <thead className="border-b border-line">
-              <tr>
-                <th className="text-left p-4 text-xs font-semibold text-ink-3 uppercase">
-                  Name
-                </th>
-                <th className="text-left p-4 text-xs font-semibold text-ink-3 uppercase">
-                  Type
-                </th>
-                <th className="text-left p-4 text-xs font-semibold text-ink-3 uppercase">
-                  Country
-                </th>
-                <th className="text-left p-4 text-xs font-semibold text-ink-3 uppercase">
-                  Risk Level
-                </th>
-                <th className="text-left p-4 text-xs font-semibold text-ink-3 uppercase">
-                  Known Wallets
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredVASPs.map(vasp => (
-                <tr
-                  key={vasp.id}
-                  className="border-b border-line hover:bg-bg-2 cursor-pointer transition-colors"
-                >
-                  <td className="p-4">
-                    <div className="font-semibold text-ink-0">{vasp.name}</div>
-                  </td>
-                  <td className="p-4 text-sm text-ink-1">{vasp.type}</td>
-                  <td className="p-4 text-sm text-ink-1">{vasp.country}</td>
-                  <td className="p-4">
-                    <span
-                      className="px-2 py-1 rounded text-xs font-medium capitalize"
-                      style={{
-                        color: getRiskColor(vasp.riskLevel),
-                        background: `${getRiskColor(vasp.riskLevel)}20`,
-                      }}
-                    >
-                      {vasp.riskLevel}
-                    </span>
-                  </td>
-                  <td className="p-4 text-sm text-ink-1 mono">{vasp.walletCount}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {failed ? (
+        <div className="workspace-empty" role="alert">
+          <strong>Could not load wallet records</strong>
+          <button className="btn-secondary" onClick={() => setAttempt(value => value + 1)}>Retry</button>
         </div>
-      </div>
+      ) : !data ? <p className={styles.detailStatus} role="status">Loading wallet records…</p> : (
+        <>
+          <div className={styles.walletSummary}>
+            <span>{number.format(data.wallet_count)} registered {data.wallet_count === 1 ? 'address' : 'addresses'}</span>
+            {data.last_verified && <span>Latest recorded verification <time dateTime={data.last_verified}>{formatDataTime(data.last_verified)}</time></span>}
+          </div>
+          <ul className={styles.wallets} aria-label={`${provider.name} wallet addresses`}>
+            {data.wallets.map(wallet => (
+              <li key={wallet.id}>
+                <div className={styles.walletMeta}>
+                  <span className="chain mono">{label(wallet.chain)}</span>
+                  {wallet.address_type && wallet.address_type !== 'unknown' && <span className="capitalize">{label(wallet.address_type)}</span>}
+                  <span className={wallet.verified ? 'text-good' : 'text-ink-2'}>{wallet.verified ? 'Registry verified' : 'Public label'}</span>
+                  {wallet.flags.length > 0 && <span className="text-crit" title={wallet.flags.map(flag => flag.kind || flag.label).join(', ')}>{wallet.flags.length} address {wallet.flags.length === 1 ? 'flag' : 'flags'}</span>}
+                </div>
+                <code>{wallet.address}</code>
+                <div className={styles.walletActions}>
+                  <RegistrySource source={wallet.source} />
+                  {wallet.chain === 'ethereum' && <Link href={`/graph?${new URLSearchParams({ wallet: wallet.address })}`} className="mini-button"><Network size={13} aria-hidden="true" /> Open in Graph</Link>}
+                </div>
+              </li>
+            ))}
+          </ul>
+          {data.wallet_count > pageSize && (
+            <div className={styles.pagination}>
+              <button className="mini-button" disabled={page === 0} onClick={() => setPage(value => value - 1)}><ArrowLeft size={13} aria-hidden="true" /> Previous</button>
+              <span className="mono">{page * pageSize + 1}–{Math.min(data.wallet_count, (page + 1) * pageSize)} of {number.format(data.wallet_count)}</span>
+              <button className="mini-button" disabled={(page + 1) * pageSize >= data.wallet_count} onClick={() => setPage(value => value + 1)}>Next <ArrowRight size={13} aria-hidden="true" /></button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function KnowledgeDirectory() {
+  const searchParams = useSearchParams();
+  const [portfolio, setPortfolio] = useState<ProviderDirectory>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [query, setQuery] = useState('');
+  const [chain, setChain] = useState('');
+  const [sort, setSort] = useState('wallets');
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    apiClient.listProviders(controller.signal)
+      .then(data => { if (!controller.signal.aborted) setPortfolio(data); })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [attempt]);
+
+  const allProviders = portfolio?.providers ?? [];
+  const providerParam = searchParams.get('provider')?.toLowerCase();
+  const selected = allProviders.find(provider => [provider.name, ...provider.aliases].some(name => name.toLowerCase() === providerParam));
+  const detailChain = selected && chain && selected.chains[chain] ? chain : '';
+  const chains = [...new Set(allProviders.flatMap(provider => Object.keys(provider.chains)))].sort();
+  const search = query.trim().toLowerCase();
+  const visible = allProviders.filter(provider => (!chain || provider.chains[chain])
+    && [provider.name, ...provider.aliases].some(name => name.toLowerCase().includes(search)))
+    .map(provider => ({ ...provider, ...coverage(provider, chain) }))
+    .sort((a, b) => (sort === 'wallets' ? b.wallets - a.wallets : 0) || a.name.localeCompare(b.name));
+  const totals = visible.reduce((sum, provider) => ({ wallets: sum.wallets + provider.wallets, verified: sum.verified + provider.verified }), { wallets: 0, verified: 0 });
+
+  function openProvider(name?: string) {
+    window.history.pushState(null, '', name ? `/knowledge?${new URLSearchParams({ provider: name })}` : '/knowledge');
+    window.requestAnimationFrame(() => {
+      headingRef.current?.focus({ preventScroll: true });
+      if (window.matchMedia('(max-width: 58rem)').matches) headingRef.current?.scrollIntoView({ block: 'start' });
+    });
+  }
+
+  return (
+    <main className="workspace-page custom-scrollbar">
+      <div className="workspace-content">
+        <WorkspaceHeader icon={BookOpen} title="Knowledge Base" description="Find exchange wallets, check attribution sources, and open addresses for investigation." />
+        {failed ? (
+          <div className="panel workspace-empty p-8" role="alert">
+            <strong>Could not reach the provider registry</strong>
+            <button className="btn-secondary" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Retry</button>
+          </div>
+        ) : !portfolio ? <p className="panel workspace-empty" role="status">Loading the provider registry…</p> : (
+          <>
+            <DataSource source="VASP address registry" updatedAt={portfolio.checked_at} detail="Wallet counts reflect stored records. Each wallet shows its label source." />
+            <WorkspaceMetrics metrics={[
+              { label: 'Providers shown', value: visible.length },
+              { label: 'Registered wallets', value: number.format(totals.wallets) },
+              { label: 'Registry verified', value: number.format(totals.verified), tone: 'good' },
+              { label: 'Networks covered', value: chain ? 1 : chains.length },
+            ]} />
+
+            <div className={styles.workspace}>
+              <section className={`panel ${styles.directory}`} aria-labelledby="provider-directory-heading">
+                <div className={styles.detailHeader}>
+                  <h2 id="provider-directory-heading" ref={selected ? undefined : headingRef} tabIndex={-1}>Provider directory</h2>
+                  <span className="chain mono">{visible.length} SHOWN</span>
+                </div>
+                <div className={styles.filters}>
+                  <div className="workspace-search">
+                    <Search size={15} aria-hidden="true" />
+                    <input type="search" className="themed-input" aria-label="Search service providers" placeholder="Find an exchange…" value={query} onChange={event => setQuery(event.target.value)} />
+                  </div>
+                  <select className="themed-select" value={chain} onChange={event => setChain(event.target.value)} aria-label="Filter by network">
+                    <option value="">All networks</option>
+                    {chains.map(network => <option key={network} value={network}>{label(network)}</option>)}
+                  </select>
+                  <select className="themed-select" value={sort} onChange={event => setSort(event.target.value)} aria-label="Sort providers">
+                    <option value="wallets">Most wallets</option>
+                    <option value="name">Name A–Z</option>
+                  </select>
+                </div>
+                {visible.length ? (
+                  <ul aria-label="Service providers" className={styles.providers}>
+                    {visible.map(provider => (
+                      <li key={provider.name}>
+                        <button type="button" className={styles.row} aria-pressed={selected?.name === provider.name} onClick={() => openProvider(provider.name)}>
+                          <Building2 size={16} aria-hidden="true" className={styles.providerIcon} />
+                          <span className={styles.providerName}>
+                            <strong>{provider.name}</strong>
+                            <small>{[...provider.types.map(label), ...provider.aliases.slice(0, 1)].join(' · ') || 'Service provider'}</small>
+                          </span>
+                          <span className={styles.coverage}><span className="mono">{number.format(provider.wallets)}</span><small>{provider.wallets === 1 ? 'wallet' : 'wallets'}</small></span>
+                          <ChevronRight size={15} aria-hidden="true" className="text-ink-2" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <div className="workspace-empty p-5"><strong>{allProviders.length ? 'No providers match your filters' : 'The provider registry is empty'}</strong>
+                  {allProviders.length > 0 && <button className="btn-secondary" onClick={() => { setQuery(''); setChain(''); }}>Clear filters</button>}
+                </div>}
+              </section>
+              {selected ? <ProviderWallets key={`${selected.name}:${detailChain}`} provider={selected} chain={detailChain} onClose={() => openProvider()} headingRef={headingRef} />
+                : <aside className={`panel ${styles.guide}`} aria-label="Provider lookup">
+                  <Building2 size={23} aria-hidden="true" />
+                  <h2>{providerParam ? 'Provider has no registry wallets' : 'Select a provider'}</h2>
+                  <p>{providerParam ? 'Try another name in the directory.' : 'Review wallet labels and their sources, or open an Ethereum address in Graph.'}</p>
+                  <Link href="/map" className="btn-secondary">Open VASP Map <ArrowRight size={14} aria-hidden="true" /></Link>
+                </aside>}
+            </div>
+          </>
+        )}
       </div>
     </main>
   );
+}
+
+export default function KnowledgePage() {
+  return <Suspense fallback={<main className="workspace-page empty-state">Loading provider directory…</main>}><KnowledgeDirectory /></Suspense>;
 }

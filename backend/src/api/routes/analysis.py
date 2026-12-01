@@ -437,6 +437,7 @@ async def get_analysis_result(
             "analysis_time": (analysis.completed_at - analysis.created_at).total_seconds() if analysis.completed_at else 0.0,
             "timestamp": format_utc_iso(analysis.created_at),
             "timestamp_utc": format_utc_display(analysis.created_at),
+            "completed_at": format_utc_iso(analysis.completed_at),
         }
 
     except HTTPException:

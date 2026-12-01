@@ -24,8 +24,8 @@ export function isTimeframe(value: unknown): value is Timeframe {
 // Cutoff date for the given timeframe. `null` means no filtering.
 // Edges without a parseable timestamp are kept only for "All" — otherwise
 // we don't know how to bucket them and risk including ancient data in "Last 15d".
-export function timeframeCutoff(tf: Timeframe): { sinceMs: number | null; keepNulls: boolean } {
+export function timeframeCutoff(tf: Timeframe, referenceMs = Date.now()): { sinceMs: number | null; keepNulls: boolean } {
   const days = TIMEFRAMES.find(t => t.key === tf)?.days ?? null;
   if (days == null) return { sinceMs: null, keepNulls: true };
-  return { sinceMs: Date.now() - days * 24 * 60 * 60 * 1000, keepNulls: false };
+  return { sinceMs: referenceMs - days * 24 * 60 * 60 * 1000, keepNulls: false };
 }

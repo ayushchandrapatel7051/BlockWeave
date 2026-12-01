@@ -10,6 +10,22 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        'bg-0': 'var(--bg-0)',
+        'bg-1': 'var(--bg-1)',
+        'bg-2': 'var(--bg-2)',
+        'bg-3': 'var(--bg-3)',
+        line: 'var(--line)',
+        'line-strong': 'var(--line-strong)',
+        'ink-0': 'var(--ink-0)',
+        'ink-1': 'var(--ink-1)',
+        'ink-2': 'var(--ink-2)',
+        'ink-3': 'var(--ink-3)',
+        accent: 'var(--accent)',
+        good: 'var(--good)',
+        warn: 'var(--warn)',
+        crit: 'var(--crit)',
+        info: 'var(--info)',
+
         // Primary backgrounds
         "bg-primary": "#0a0e27",
         "bg-secondary": "#13182e",
@@ -43,9 +59,9 @@ const config: Config = {
         "edge-suspicious": "#ef4444",
       },
       fontFamily: {
-        sans: ["Inter", "system-ui", "sans-serif"],
-        mono: ["JetBrains Mono", "Fira Code", "monospace"],
-        display: ["Orbitron", "sans-serif"],
+        sans: ["var(--font-inter)", "system-ui", "sans-serif"],
+        mono: ["var(--font-jetbrains-mono)", "Fira Code", "monospace"],
+        display: ["var(--font-orbitron)", "sans-serif"],
       },
       boxShadow: {
         "glow-cyan": "0 0 20px rgba(0, 217, 255, 0.3)",

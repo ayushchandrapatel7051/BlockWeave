@@ -1,20 +1,24 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono, Orbitron } from "next/font/google";
+import localFont from "next/font/local";
 import "../styles/globals.css";
 import AppLayout from "@/components/layout/AppLayout";
 
-const inter = Inter({
-  subsets: ["latin"],
+const inter = localFont({
+  src: "./fonts/Inter.ttf",
+  weight: "100 900",
   variable: "--font-inter",
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
+const jetbrainsMono = localFont({
+  src: "./fonts/JetBrainsMono.ttf",
+  weight: "100 800",
   variable: "--font-jetbrains-mono",
 });
 
-const orbitron = Orbitron({
-  subsets: ["latin"],
+const orbitron = localFont({
+  src: "./fonts/Orbitron.ttf",
+  weight: "400 900",
+  preload: false,
   variable: "--font-orbitron",
 });
 

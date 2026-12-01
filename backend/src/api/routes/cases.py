@@ -9,24 +9,24 @@ graph can be reopened later.
 """
 import json
 import uuid
-from datetime import datetime
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.database.session import get_db
-from src.models import Analysis, Case, User
+from src.models import Analysis, Case, CaseActivity, User
 from src.utils.logger import logger
 from src.utils.time_utils import format_utc_display, format_utc_iso, utc_now
 
 router = APIRouter()
 
 CASE_STATUSES = {"open", "investigation", "closed"}
+STATUS_LABELS = {"open": "Active", "investigation": "In progress", "closed": "Closed"}
 VALID_TIMEFRAMES = {"15d", "1mo", "1yr", "2yr", "all"}
 
 DEFAULT_USER_USERNAME = "analyst"
@@ -44,6 +44,15 @@ class CaseCreateRequest(BaseModel):
 class CaseStatusUpdateRequest(BaseModel):
     """Request model for updating a case status."""
     status: str = Field(..., description="New status: open, investigation or closed")
+
+
+class CaseNoteRequest(BaseModel):
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+    request_id: uuid.UUID
+
+
+class CaseEvidenceRequest(BaseModel):
+    tx_hash: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 
 
 def _get_default_user_id(db: Session) -> uuid.UUID:
@@ -163,6 +172,101 @@ def _serialize_case(db: Session, case: Case, include_analysis: bool = True) -> d
         analysis = _case_analysis(db, case)
         data["analysis"] = _analysis_summary(analysis) if analysis else None
     return data
+
+
+def _find_case(db: Session, case_id: str, *, for_update: bool = False) -> Case:
+    try:
+        case_uuid = uuid.UUID(case_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid case ID format")
+    query = db.query(Case).filter(Case.id == case_uuid)
+    case = (query.with_for_update() if for_update else query).first()
+    if not case:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return case
+
+
+def _serialize_activity(event: CaseActivity) -> dict:
+    return {
+        "id": str(event.id),
+        "kind": event.kind,
+        "detail": event.detail,
+        "created_at": format_utc_iso(event.created_at),
+    }
+
+
+def _add_activity(db: Session, case: Case, kind: str, detail: dict, event_key: Optional[str] = None) -> dict:
+    """Add an event to a locked case and commit it together with the case update."""
+    event = CaseActivity(case_id=case.id, kind=kind, detail=detail, event_key=event_key)
+    case.updated_at = utc_now()
+    db.add(event)
+    db.commit()
+    return _serialize_activity(event)
+
+
+def _find_activity(db: Session, case: Case, key: str) -> Optional[CaseActivity]:
+    return db.query(CaseActivity).filter_by(case_id=case.id, event_key=key).first()
+
+
+def _report_draft(case: dict, events: list[dict]) -> str:
+    analysis = case.get("analysis") or {}
+    lines = [
+        f"Investigation report draft | {case['case_number']}",
+        case["title"],
+        "",
+        "CASE SUMMARY",
+        f"Status: {STATUS_LABELS.get(case['status'], 'Unknown')}",
+        f"Owner: {case['owner_name'] or 'Unassigned'}",
+        f"Wallet: {case['wallet_address'] or 'Unavailable'}",
+        f"Network: {case['chain'] or 'Unavailable'}",
+        f"Review window: {case['timeframe'] or 'Default analysis window'}",
+    ]
+    if analysis.get("analysis_id"):
+        lines.append(f"Analysis record: {analysis['analysis_id']}")
+    if analysis.get("completed_at"):
+        lines.append(f"Analysis completed (UTC): {analysis['completed_at']}")
+    if analysis.get("risk_score") is not None:
+        lines.append(f"Analysis risk score: {analysis['risk_score']}/100")
+    if analysis.get("vasp_name"):
+        lines.append(f"Attributed service provider: {analysis['vasp_name']}")
+
+    evidence = [event for event in events if event["kind"] == "evidence"]
+    lines.extend(["", f"PINNED TRANSACTIONS ({len(evidence)})"])
+    if not evidence:
+        lines.append("No transaction evidence pinned.")
+    for index, event in enumerate(evidence, start=1):
+        detail = event["detail"]
+        lines.append(f"{index}. {detail['tx_hash']} ({detail['chain']})")
+        for transfer in detail["transfers"]:
+            value = transfer["value"] if transfer["value"] is not None else "Unknown amount"
+            asset = f" {transfer['asset']}" if transfer["asset"] else ""
+            lines.append(f"   {transfer['source']} → {transfer['target']} | {value}{asset} | {transfer['timestamp'] or 'Time unavailable'}")
+        source = "Graph index for legacy analysis" if detail.get("source") == "graph_index" else "Saved analysis"
+        lines.append(f"   Source: {source} {detail['analysis_id']} | Pinned (UTC): {event['created_at']}")
+
+    notes = [event for event in events if event["kind"] == "note"]
+    lines.extend(["", f"ANALYST NOTES ({len(notes)})"])
+    if not notes:
+        lines.append("No analyst notes recorded.")
+    for event in notes:
+        lines.extend([event["created_at"], event["detail"]["body"], ""])
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _serialize_workspace(db: Session, case: Case) -> dict:
+    record = _serialize_case(db, case)
+    events = [
+        _serialize_activity(event)
+        for event in db.query(CaseActivity).filter_by(case_id=case.id)
+        .order_by(CaseActivity.created_at.desc(), CaseActivity.id.desc()).all()
+    ]
+    activity = [*events, {
+        "id": f"{case.id}-created",
+        "kind": "created",
+        "detail": {},
+        "created_at": record["created_at"],
+    }]
+    return {"case": record, "activity": activity, "report_draft": _report_draft(record, events)}
 
 
 @router.post("/cases")
@@ -328,21 +432,14 @@ async def get_case(case_id: str, db: Session = Depends(get_db)):
 async def update_case_status(case_id: str, request: CaseStatusUpdateRequest, db: Session = Depends(get_db)):
     """Update a case status (open, investigation or closed)."""
     try:
-        try:
-            case_uuid = uuid.UUID(case_id)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid case ID format")
-
+        case = _find_case(db, case_id, for_update=True)
         if request.status not in CASE_STATUSES:
             raise HTTPException(status_code=422, detail=f"Invalid status. Must be one of: {', '.join(sorted(CASE_STATUSES))}")
 
-        case = db.query(Case).filter(Case.id == case_uuid).first()
-        if not case:
-            raise HTTPException(status_code=404, detail="Case not found")
-
-        case.status = request.status
-        case.updated_at = utc_now()
-        db.commit()
+        if case.status != request.status:
+            previous = case.status
+            case.status = request.status
+            _add_activity(db, case, "status", {"from": previous, "to": request.status})
 
         return _serialize_case(db, case)
 
@@ -352,6 +449,61 @@ async def update_case_status(case_id: str, request: CaseStatusUpdateRequest, db:
         db.rollback()
         logger.error(f"Error updating case {case_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to update case: {str(e)}")
+
+
+@router.get("/cases/{case_id}/workspace")
+def get_case_workspace(case_id: str, db: Session = Depends(get_db)):
+    return _serialize_workspace(db, _find_case(db, case_id))
+
+
+@router.post("/cases/{case_id}/notes")
+def add_case_note(case_id: str, request: CaseNoteRequest, db: Session = Depends(get_db)):
+    case = _find_case(db, case_id, for_update=True)
+    key = f"note:{request.request_id}"
+    existing = _find_activity(db, case, key)
+    if existing:
+        if existing.detail["body"] != request.body:
+            raise HTTPException(status_code=409, detail="This note request was already used with different text.")
+        return _serialize_activity(existing)
+    return _add_activity(db, case, "note", {"body": request.body}, event_key=key)
+
+
+@router.post("/cases/{case_id}/evidence")
+def pin_case_evidence(case_id: str, request: CaseEvidenceRequest, db: Session = Depends(get_db)):
+    case = _find_case(db, case_id, for_update=True)
+    requested_hash = request.tx_hash.lower()
+    key = f"evidence:{requested_hash}"
+    existing = _find_activity(db, case, key)
+    if existing:
+        return _serialize_activity(existing)
+
+    analysis = _case_analysis(db, case)
+    graph = (analysis.graph_data or {}) if analysis else {}
+    source = "saved_analysis"
+    if analysis and not graph:
+        # For legacy analyses, the graph viewer reads the same wallet and chain from the index.
+        try:
+            from src.graph.store import get_graph_store
+
+            graph = get_graph_store().get_graph(analysis.wallet_address, analysis.chain) or {}
+            source = "graph_index"
+        except Exception as error:
+            logger.warning(f"Could not load legacy graph for case {case_id}: {error}")
+    matches = [
+        edge for edge in (graph.get("edges") or [])
+        if edge.get("tx_hash") and edge["tx_hash"].lower() == requested_hash
+    ]
+    if not matches:
+        raise HTTPException(status_code=404, detail="Transaction was not found in this case's analysis graph.")
+    fields = ("source", "target", "value", "asset", "timestamp", "block_number", "status")
+    detail = {
+        "tx_hash": matches[0]["tx_hash"],
+        "chain": analysis.chain,
+        "analysis_id": str(analysis.id),
+        "source": source,
+        "transfers": [{field: edge.get(field) for field in fields} for edge in matches],
+    }
+    return _add_activity(db, case, "evidence", detail, event_key=key)
 
 
 @router.delete("/cases/{case_id}")
@@ -407,11 +559,12 @@ async def download_case(case_id: str, db: Session = Depends(get_db)):
             raise HTTPException(status_code=404, detail="Case not found")
 
         now_utc = utc_now()
+        workspace = _serialize_workspace(db, case)
         payload = {
             "exported_at": format_utc_iso(now_utc),
             "exported_at_utc": format_utc_display(now_utc),
-            "schema_version": 1,
-            "case": _serialize_case(db, case),
+            "schema_version": 2,
+            **workspace,
         }
 
         body = json.dumps(payload, indent=2, default=str)

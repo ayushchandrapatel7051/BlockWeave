@@ -64,6 +64,7 @@ interface Props {
   layout?: GraphLayout;
   showLabels?: boolean;
   pathMeta?: PathMeta | null;
+  selectedNodeId?: string | null;
   onNodeClick?: (node: GraphNode | null) => void;
   onPathModeChange?: (inPath: boolean, visibleNodeCount: number) => void;
 }
@@ -871,6 +872,7 @@ export default function GraphCanvas({
   layout = 'radial',
   showLabels = true,
   pathMeta = null,
+  selectedNodeId = null,
   onNodeClick,
   onPathModeChange,
 }: Props) {
@@ -879,7 +881,6 @@ export default function GraphCanvas({
   const pathEdgeLabelRef = useRef<HTMLDivElement | null>(null);
   const [hoverNode, setHoverNode] = useState<{ node: GraphNode; x: number; y: number } | null>(null);
   const [hoverEdge, setHoverEdge] = useState<{ edge: GraphEdge; sourceLabel: string; targetLabel: string; x: number; y: number } | null>(null);
-  const [pinnedId, setPinnedId] = useState<string | null>(null);
 
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
@@ -887,10 +888,10 @@ export default function GraphCanvas({
   const stateRef = useRef({
     hoveredNode: null as string | null,
     hoveredEdge: null as string | null,
-    pinnedNode: null as string | null,
   });
   const labelsRef = useRef(showLabels);
   const clickRef = useRef(onNodeClick);
+  const pinnedRef = useRef<string | null>(null);
   labelsRef.current = showLabels;
   clickRef.current = onNodeClick;
 
@@ -902,12 +903,6 @@ export default function GraphCanvas({
     if (!hasPath && pathMode) setPathMode(false);
   }, [hasPath, pathMode]);
 
-  // Clear pin when graph dataset changes
-  useEffect(() => {
-    stateRef.current.pinnedNode = null;
-    setPinnedId(null);
-  }, [nodes, edges, pathMode]);
-
   // Active subset: in Path mode render ONLY the path nodes & path edges horizontally
   const activeGraph = useMemo(() => {
     if (pathMode && hasPath) {
@@ -918,6 +913,8 @@ export default function GraphCanvas({
     }
     return { nodes, edges, isPath: false };
   }, [nodes, edges, pathMode, hasPath]);
+  const pinnedId = selectedNodeId && activeGraph.nodes.some(n => n.id === selectedNodeId && n.data?.type !== 'suspect') ? selectedNodeId : null;
+  pinnedRef.current = pinnedId;
 
   // Keep parent header synchronized with Path mode node count ("Path: 2 of 247 nodes")
   useEffect(() => {
@@ -1437,22 +1434,7 @@ export default function GraphCanvas({
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
       const hit = pickNode();
-      if (!hit) {
-        stateRef.current.pinnedNode = null;
-        setPinnedId(null);
-        clickRef.current?.(null);
-        return;
-      }
-      if (hit.type === 'suspect') {
-        stateRef.current.pinnedNode = null;
-        setPinnedId(null);
-        clickRef.current?.(hit.node);
-        return;
-      }
-      const nextPin = stateRef.current.pinnedNode === hit.node.id ? null : hit.node.id;
-      stateRef.current.pinnedNode = nextPin;
-      setPinnedId(nextPin);
-      clickRef.current?.(hit.node);
+      clickRef.current?.(hit && pinnedRef.current !== hit.node.id ? hit.node : null);
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
@@ -1481,7 +1463,7 @@ export default function GraphCanvas({
       const t = clock.getElapsedTime();
       const hoveredNodeId = stateRef.current.hoveredNode;
       const hoveredEdgeId = stateRef.current.hoveredEdge;
-      const pinnedNodeId = stateRef.current.pinnedNode;
+      const pinnedNodeId = pinnedRef.current;
       const hoveredEdgeObj = hoveredEdgeId ? edgeById.get(hoveredEdgeId) ?? null : null;
 
       // B4: Hovering the TARGET leaves the graph calm (no edge highlight, no dimming).
@@ -1939,11 +1921,7 @@ export default function GraphCanvas({
         {pinnedId && (
           <button
             className="mini-button"
-            onClick={() => {
-              stateRef.current.pinnedNode = null;
-              setPinnedId(null);
-              clickRef.current?.(null);
-            }}
+            onClick={() => clickRef.current?.(null)}
             title="Clear pinned highlight"
             style={{ color: '#f5a524', borderColor: 'rgba(245,165,36,0.45)' }}
           >

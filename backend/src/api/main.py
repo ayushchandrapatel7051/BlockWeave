@@ -1,16 +1,19 @@
 """
 Main FastAPI application entry point.
 """
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from contextlib import asynccontextmanager
 import time
+from redis import Redis, RedisError
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from src.utils.config import settings
 from src.utils.logger import logger
-from src.database.session import init_db
+from src.database.session import engine, init_db
 
 
 @asynccontextmanager
@@ -107,21 +110,35 @@ async def root():
 
 
 @app.get("/health", tags=["Health"])
-async def health_check():
-    """Detailed health check endpoint."""
+def health_check(response: Response):
+    """Check API readiness and report whether the optional Redis cache is reachable."""
+    database_ready = True
+    cache_ready = True
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        database_ready = False
+        response.status_code = 503
+    try:
+        with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=1, socket_timeout=1) as cache:
+            cache.ping()
+    except (RedisError, ValueError):
+        cache_ready = False
+
     return {
-        "status": "healthy",
+        "status": "healthy" if database_ready else "unavailable",
         "timestamp": time.time(),
         "services": {
             "api": "operational",
-            "database": "operational",  # TODO: Add actual DB health check
-            "cache": "operational"       # TODO: Add actual Redis health check
+            "database": "operational" if database_ready else "unavailable",
+            "cache": "operational" if cache_ready else "unavailable",
         }
     }
 
 
 # API v1 routes
-from src.api.routes import analysis, bigdata, cases
+from src.api.routes import analysis, bigdata, cases, providers, search, watchlist
 
 app.include_router(
     analysis.router,
@@ -140,6 +157,10 @@ app.include_router(
     prefix=f"/api/{settings.API_VERSION}",
     tags=["BigData & ML"]
 )
+
+app.include_router(search.router, prefix=f"/api/{settings.API_VERSION}", tags=["Search"])
+app.include_router(providers.router, prefix=f"/api/{settings.API_VERSION}", tags=["Providers"])
+app.include_router(watchlist.router, prefix=f"/api/{settings.API_VERSION}", tags=["Watchlist"])
 
 
 if __name__ == "__main__":

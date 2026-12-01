@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     NEO4J_URI: str = Field(default="bolt://localhost:7687")
     NEO4J_USER: str = Field(default="neo4j")
     NEO4J_PASSWORD: str = Field(default="neo4j_password")
-    NEO4J_DATABASE: str = Field(default="blockchain")
+    NEO4J_DATABASE: str = Field(default="neo4j")
     NEO4J_CONNECT_TIMEOUT_SECONDS: float = Field(default=1.5)
 
     # Redis Cache
@@ -57,7 +57,10 @@ class Settings(BaseSettings):
 
     # CORS Settings
     CORS_ORIGINS: List[str] = Field(
-        default=["http://localhost:3000", "http://localhost:3001"]
+        default=[
+            "http://localhost:3000", "http://127.0.0.1:3000",
+            "http://localhost:3001", "http://127.0.0.1:3001",
+        ]
     )
 
     # Rate Limiting

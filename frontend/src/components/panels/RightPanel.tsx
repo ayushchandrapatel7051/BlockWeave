@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Briefcase, CircleCheck, Copy, Cpu, ExternalLink, ShieldAlert, WalletCards, Building2 } from 'lucide-react';
 import type { GraphNode } from '@/components/graph/GraphCanvas';
 import type { WalletMLIntelligence } from '@/lib/api';
@@ -57,6 +57,9 @@ interface Props {
   attributionOutsideWindow?: boolean;
   attributionDate?: string | null;
   timeframeLabel?: string;
+  entityPicker?: ReactNode;
+  overviewActions?: ReactNode;
+  transfers?: ReactNode;
 }
 
 const trunc = (addr: string) => (addr.length > 14 ? `${addr.slice(0, 8)}...${addr.slice(-6)}` : addr);
@@ -71,6 +74,9 @@ export default function RightPanel({
   attributionOutsideWindow = false,
   attributionDate = null,
   timeframeLabel,
+  entityPicker,
+  overviewActions,
+  transfers,
 }: Props) {
   const [tab, setTab] = useState('overview');
   const [copied, setCopied] = useState(false);
@@ -128,13 +134,15 @@ export default function RightPanel({
   return (
     <div className="panel" style={{ height: '100%', border: 0 }}>
       <div className="panel-header" style={{ padding: 0 }}>
-        <button className={`mini-button ${tab === 'overview' ? 'active' : ''}`} style={{ flex: 1, height: 38, border: 0, borderRadius: 0 }} onClick={() => setTab('overview')}>Overview</button>
-        <button className={`mini-button ${tab === 'trace' ? 'active' : ''}`} style={{ flex: 1, height: 38, border: 0, borderRadius: 0 }} onClick={() => setTab('trace')}>Trace</button>
-        <button className={`mini-button ${tab === 'risk' ? 'active' : ''}`} style={{ flex: 1, height: 38, border: 0, borderRadius: 0 }} onClick={() => setTab('risk')}>Risk</button>
+        <button aria-pressed={tab === 'overview'} className={`mini-button ${tab === 'overview' ? 'active' : ''}`} style={{ flex: 1, height: 38, border: 0, borderRadius: 0 }} onClick={() => setTab('overview')}>Overview</button>
+        <button aria-pressed={tab === 'trace'} className={`mini-button ${tab === 'trace' ? 'active' : ''}`} style={{ flex: 1, height: 38, border: 0, borderRadius: 0 }} onClick={() => setTab('trace')}>Trace</button>
+        {transfers && <button aria-pressed={tab === 'transfers'} className={`mini-button ${tab === 'transfers' ? 'active' : ''}`} style={{ flex: 1, height: 38, border: 0, borderRadius: 0 }} onClick={() => setTab('transfers')}>Transfers</button>}
+        <button aria-pressed={tab === 'risk'} className={`mini-button ${tab === 'risk' ? 'active' : ''}`} style={{ flex: 1, height: 38, border: 0, borderRadius: 0 }} onClick={() => setTab('risk')}>Risk</button>
       </div>
       <div className="panel-body custom-scrollbar section-pad">
         {tab === 'overview' && (
           <>
+            {entityPicker}
             {selectedNode ? (
               <div className="panel" style={{ padding: 12, border: `1px solid ${selectedIsConfirmedThreat ? 'rgba(239, 76, 76, 0.5)' : 'var(--line-strong)'}`, borderRadius: 5, marginBottom: 18 }}>
                 <div className="panel-title" style={{ marginBottom: 8, color: selectedIsConfirmedThreat ? 'var(--crit)' : undefined }}>
@@ -156,6 +164,7 @@ export default function RightPanel({
               <div className="empty-state" style={{ minHeight: 80 }}><WalletCards size={20} color="var(--ink-3)"/><span>Click a node to inspect it</span></div>
             )}
 
+            {overviewActions}
             <div className="panel-title" style={{ margin: '4px 0 10px' }}><Building2 size={14} color="var(--info)"/> Nearest VASP</div>
             <div className="panel" style={{ padding: 12, border: '1px solid var(--line-strong)', borderRadius: 5 }}>
               {phase !== 'ready' ? <span style={{ color: 'var(--ink-3)' }}>Waiting for analysis...</span>
@@ -273,6 +282,8 @@ export default function RightPanel({
             )}
           </>
         )}
+
+        {tab === 'transfers' && transfers}
 
         {tab === 'trace' && (
           <>

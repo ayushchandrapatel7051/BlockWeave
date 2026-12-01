@@ -1,0 +1,93 @@
+.launcher {
+  display: grid;
+  gap: 16px;
+}
+
+.entry {
+  display: grid;
+  gap: 16px;
+  padding: clamp(20px, 4vw, 38px);
+  background: radial-gradient(ellipse at top right, color-mix(in srgb, var(--accent) 9%, transparent), transparent 57%), var(--bg-1);
+}
+
+.entry h2 {
+  margin-bottom: 4px;
+  font-size: clamp(20px, 2.4vw, 29px);
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+
+.entry p, .route p {
+  color: var(--ink-1);
+  font-size: 13px;
+}
+
+.icon {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--bg-1));
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: 9px;
+}
+
+.form, .routes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.form {
+  align-items: end;
+  grid-template-columns: minmax(0, 1fr) minmax(110px, auto) auto;
+  max-width: 760px;
+}
+
+.form label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: var(--ink-1);
+  font-size: 12px;
+}
+
+.form input, .form select, .form button {
+  width: 100%;
+  height: 38px;
+  min-width: 0;
+}
+
+.route {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  color: var(--ink-0);
+}
+
+.route:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: var(--bg-2);
+}
+
+.route h2 {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.route > svg {
+  color: var(--ink-2);
+}
+
+.entry .error {
+  color: var(--crit);
+}
+
+@media (max-width: 680px) {
+  .routes, .form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -20,19 +20,12 @@ echo "✅ Neo4j is ready!"
 # Run database migrations
 echo "📦 Running database migrations..."
 cd /app
-# Repair pre-existing schemas that lack alembic_version (created by
-# create_all before alembic was introduced) — non-destructive stamping.
-python -m scripts.alembic_preflight || echo "⚠️  Alembic preflight failed"
-if ! alembic upgrade head; then
-    echo "⚠️  Migration failed — retrying once after state repair"
-    python -m scripts.alembic_preflight || true
-    alembic upgrade head || echo "⚠️  Migrations failed or not configured"
-fi
-alembic current
+python -m scripts.alembic_preflight
+python -m alembic upgrade head
 
 # Seed VASP database
 echo "🌱 Seeding VASP database..."
-python -m scripts.seed_vasp_db || echo "⚠️  VASP seeding failed"
+python -m scripts.seed_vasp_db
 
 echo "✅ Initialization complete!"
 echo "🎯 Starting API server..."

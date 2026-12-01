@@ -47,10 +47,10 @@ Blockchain Clients (BTC / ETH / TRX / BNB / Polygon) & Dataset Loaders
 | :--- | :--- | :--- | :--- |
 | `hadoop-namenode` | `apache/hadoop:3.3.6` | `9870` (WebHDFS UI/REST), `9000` (HDFS RPC) | HDFS metadata & WebHDFS gateway |
 | `hadoop-datanode` | `apache/hadoop:3.3.6` | `9864` (DataNode HTTP) | Distributed HDFS block storage |
-| `spark-master` | `apache/spark:3.5.3` | `7077` (Spark RPC), `8080` (Master Web UI) | Standalone Spark cluster coordinator |
-| `spark-worker` | `apache/spark:3.5.3` | `8081-8089:8081` (scalable range) | Distributed Spark executor worker |
+| `spark-master` | `backend/Dockerfile` Spark target (PySpark 3.5.3) | `7077` (Spark RPC), `8080` (Master Web UI) | Standalone Spark cluster coordinator |
+| `spark-worker` | `backend/Dockerfile` Spark target (PySpark 3.5.3) | `8081-8089:8081` (scalable range) | Distributed Spark executor worker |
 
-Configuration files live under `infra/hadoop/` (`core-site.xml`, `hdfs-site.xml`) and `infra/spark/` (`spark-defaults.conf`).
+Compose sets Hadoop configuration through the NameNode and DataNode environment. The Spark services mount `infra/spark/spark-defaults.conf`. The Uvicorn container and Spark executors use the same Python 3.11 and PySpark 3.5.3 dependencies.
 
 ### Startup & Scaling Commands
 
@@ -86,7 +86,7 @@ Defined in `backend/.env.example` and `backend/src/utils/config.py`:
 1. **Java Compatibility (JDK 17 vs JDK 22+):** PySpark 3.5.3 requires Java 8, 11, or 17 and fails on JDK 22+ (`Subject.getSubject` removal). `backend/src/bigdata/spark_session.py` automatically detects an installed JDK 17 (`/usr/lib/jvm/java-17-openjdk-amd64`) and sets `JAVA_HOME` if the default system JDK is > 21. In Docker, `backend/Dockerfile` installs `openjdk-17-jre-headless`.
 2. **HDFS Safe Mode on First Boot:** Newly formatted NameNodes may remain in safe mode for ~15–20 seconds while DataNodes register. Check `docker compose logs hadoop-namenode`.
 3. **Spark Worker Memory Limits:** Adjust `SPARK_WORKER_CORES` and `SPARK_WORKER_MEMORY` in `docker-compose.yml` to match host RAM before scaling workers.
-4. **Database Migrations:** Run `alembic upgrade head` inside `backend/` to create the new `bigdata_jobs` table (`f6a7b8c9d0e1`).
+4. **Database Migrations:** On a native install, run `python -m scripts.alembic_preflight` followed by `python -m alembic upgrade head` inside `backend/`. Docker runs both before starting Uvicorn.
 
 ---
 

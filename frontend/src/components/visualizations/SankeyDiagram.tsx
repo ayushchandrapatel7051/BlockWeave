@@ -1,7 +1,9 @@
 'use client';
 
 import { useRef, useEffect, useState } from 'react';
-import { MoveRight as TrendingRight, Download, Maximize2, Filter } from 'lucide-react';
+import { MoveRight as TrendingRight, ArrowLeft } from 'lucide-react';
+import Link from 'next/link';
+import { WorkspaceHeader, WorkspaceMetrics } from '@/components/layout/WorkspaceHeader';
 
 type SankeyNode = {
   id: string;
@@ -229,8 +231,8 @@ export default function SankeyDiagram() {
     if (!canvas) return;
 
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const x = (e.clientX - rect.left) * canvas.width / rect.width;
+    const y = (e.clientY - rect.top) * canvas.height / rect.height;
 
     // Check if hovering over a node (simplified hit detection)
     let foundNode: string | null = null;
@@ -254,93 +256,41 @@ export default function SankeyDiagram() {
     .reduce((sum, link) => sum + link.value, 0);
 
   return (
-    <div style={{ padding: '32px', background: 'var(--bg-0)', minHeight: '100vh' }}>
-      <div style={{ maxWidth: '1600px', margin: '0 auto' }}>
-        {/* Header */}
-        <div style={{ marginBottom: '24px' }}>
-          <h1 style={{ fontSize: '28px', fontWeight: '600', color: 'var(--ink-0)', marginBottom: '8px' }}>
-            Money Flow Analysis
-          </h1>
-          <p style={{ fontSize: '13px', color: 'var(--ink-3)' }}>
-            Sankey diagram visualization of fund movements between entities
-          </p>
-        </div>
+    <main className="workspace-page custom-scrollbar">
+      <div className="workspace-content">
+        <WorkspaceHeader
+          icon={TrendingRight}
+          title="Money Flow Analysis"
+          description="Trace sample fund movements between entities."
+          actions={<Link href="/visualizations" className="btn-secondary"><ArrowLeft size={14} /> Visualizations</Link>}
+        />
 
-        {/* Stats */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '16px', marginBottom: '24px' }}>
-          <div className="panel" style={{ padding: '20px', border: '1px solid var(--line)' }}>
-            <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--ink-3)', marginBottom: '8px', letterSpacing: '0.05em' }}>
-              TOTAL FLOW
-            </div>
-            <div style={{ fontSize: '28px', fontWeight: '700', color: 'var(--accent)' }}>
-              {totalFlow.toFixed(2)}
-            </div>
-            <div style={{ fontSize: '11px', color: 'var(--ink-3)', marginTop: '4px' }}>
-              ETH
-            </div>
-          </div>
-
-          <div className="panel" style={{ padding: '20px', border: '1px solid var(--line)' }}>
-            <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--ink-3)', marginBottom: '8px', letterSpacing: '0.05em' }}>
-              HIGH RISK FLOW
-            </div>
-            <div style={{ fontSize: '28px', fontWeight: '700', color: 'var(--crit)' }}>
-              {highRiskFlow.toFixed(2)}
-            </div>
-            <div style={{ fontSize: '11px', color: 'var(--ink-3)', marginTop: '4px' }}>
-              ETH ({((highRiskFlow / totalFlow) * 100).toFixed(0)}%)
-            </div>
-          </div>
-
-          <div className="panel" style={{ padding: '20px', border: '1px solid var(--line)' }}>
-            <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--ink-3)', marginBottom: '8px', letterSpacing: '0.05em' }}>
-              ENTITIES
-            </div>
-            <div style={{ fontSize: '28px', fontWeight: '700', color: 'var(--info)' }}>
-              {nodes.length}
-            </div>
-            <div style={{ fontSize: '11px', color: 'var(--ink-3)', marginTop: '4px' }}>
-              tracked
-            </div>
-          </div>
-
-          <div className="panel" style={{ padding: '20px', border: '1px solid var(--line)' }}>
-            <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--ink-3)', marginBottom: '8px', letterSpacing: '0.05em' }}>
-              TRANSFERS
-            </div>
-            <div style={{ fontSize: '28px', fontWeight: '700', color: 'var(--good)' }}>
-              {links.length}
-            </div>
-            <div style={{ fontSize: '11px', color: 'var(--ink-3)', marginTop: '4px' }}>
-              transactions
-            </div>
-          </div>
-        </div>
+        <WorkspaceMetrics metrics={[
+          { label: 'Total flow', value: totalFlow.toFixed(2), detail: 'ETH' },
+          { label: 'High-risk flow', value: highRiskFlow.toFixed(2), tone: 'crit', detail: <>ETH ({totalFlow ? Math.round(highRiskFlow / totalFlow * 100) : 0}%)</> },
+          { label: 'Entities', value: nodes.length },
+          { label: 'Transfers', value: links.length },
+        ]} />
 
         {/* Sankey Canvas */}
-        <div className="panel" style={{ padding: '32px', border: '1px solid var(--line)' }}>
+        <div className="panel p-4 sm:p-5">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
             <h3 style={{ fontSize: '15px', fontWeight: '600', color: 'var(--ink-0)' }}>
               Flow Diagram
             </h3>
-            <div style={{ display: 'flex', gap: '8px' }}>
-              <button className="mini-button">
-                <Filter size={12} /> Filter
-              </button>
-              <button className="mini-button">
-                <Download size={12} /> Export
-              </button>
-            </div>
           </div>
 
-          <canvas
-            ref={canvasRef}
-            width={1400}
-            height={600}
-            style={{ width: '100%', cursor: 'pointer', display: 'block' }}
-            onMouseMove={handleMouseMove}
-            onClick={handleClick}
-          />
+          <div className="workspace-table-scroll">
+            <canvas
+              ref={canvasRef}
+              width={1400}
+              height={600}
+              className="visualization-data-canvas"
+              style={{ width: '100%', cursor: 'pointer', display: 'block' }}
+              onMouseMove={handleMouseMove}
+              onClick={handleClick}
+            />
+          </div>
 
           {/* Legend */}
           <div style={{ marginTop: '24px', display: 'flex', justifyContent: 'center', gap: '32px', fontSize: '12px' }}>
@@ -359,6 +309,6 @@ export default function SankeyDiagram() {
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

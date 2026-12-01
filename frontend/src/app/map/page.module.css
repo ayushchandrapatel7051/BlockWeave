@@ -1,0 +1,259 @@
+.page { --page-width: 108rem; }
+
+.scopeBar {
+  position: relative;
+  z-index: 3;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 8px;
+  margin-bottom: 10px;
+}
+
+.segment, .scopeActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.segment > :is(a, button, span) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--ink-1);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.segment > :is(a, button, span):is([aria-current], [aria-pressed="true"]) {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-1));
+}
+
+.segment > :is(a, button):hover { color: var(--ink-0); background: var(--bg-2); }
+.layerIcon { margin-inline: 4px 2px; color: var(--ink-2); }
+.scopeActions { gap: 7px; }
+.scopeActions select { height: 33px; }
+.scopeBar :global(.btn-secondary) { padding: 6px 8px; font-size: 12px; }
+.provenance { min-width: 0; }
+.provenance > div { margin: 0; padding: 2px 4px; border: 0; background: transparent; }
+.traceWallet { padding: 2px 5px; color: var(--ink-1); font-size: 11px; }
+
+.casePicker { position: relative; }
+.casePicker summary { cursor: pointer; list-style: none; }
+.casePicker summary::-webkit-details-marker { display: none; }
+.casePicker summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.caseMenu {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 7px);
+  right: 0;
+  width: min(19rem, calc(100vw - 4rem));
+  max-height: 19rem;
+  overflow-y: auto;
+  padding: 11px;
+  box-shadow: 0 10px 28px #05080bbf;
+}
+.casePicker:not(:is(.scopeActions *)) .caseMenu { right: auto; left: 0; }
+.caseMenu h2 { margin-bottom: 8px; font-weight: 600; }
+.caseMenu p { margin-bottom: 6px; color: var(--ink-1); font-size: 12px; }
+
+.grid { grid-template-columns: minmax(0, 1fr) minmax(18rem, 23rem); }
+.stage { background: var(--bg-1); }
+.mapBar h2 { font-size: 14px; font-weight: 650; }
+.mapBar p { color: var(--ink-2); font-size: 11px; }
+.mapBar :global(.explorer-controls) { width: auto; }
+.mapBar .segment { gap: 1px; padding: 2px; border: 1px solid var(--line); border-radius: 5px; }
+.mapBar .segment button { min-height: 24px; font-size: 11px; }
+.viewport {
+  position: relative;
+  height: clamp(22rem, min(43vw, calc(100dvh - 30rem)), 36rem);
+  overflow: hidden;
+  isolation: isolate;
+  background: radial-gradient(ellipse at 48% 46%, #16212a 0%, #0c131a 75%);
+}
+.canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: pan-y; }
+.canvas[data-dragging="true"] { cursor: grabbing; }
+
+.marker {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  width: max(30px, var(--marker-size));
+  height: max(30px, var(--marker-size));
+  place-items: center;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+.marker[aria-pressed="true"], .marker:is(:hover, :focus-visible) { z-index: 2; }
+.markerDot {
+  display: grid;
+  place-items: center;
+  width: var(--marker-size);
+  height: var(--marker-size);
+  color: var(--marker-color);
+  border: 1px solid var(--marker-color);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--marker-color) 20%, #10181f);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--marker-color) 12%, transparent);
+  font-size: 11px;
+  font-weight: 750;
+  pointer-events: none;
+}
+.marker[aria-pressed="true"] .markerDot {
+  box-shadow: 0 0 0 2px #151b20, 0 0 0 4px var(--marker-color), 0 0 18px var(--marker-color);
+}
+.markerLabel {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 50%;
+  display: none;
+  width: max-content;
+  max-width: 14rem;
+  padding: 5px 8px;
+  transform: translateX(-50%);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--bg-1);
+  text-align: left;
+  pointer-events: none;
+}
+.markerLabel > * { display: block; }
+.markerLabel small { color: var(--ink-1); }
+.marker:focus-visible .markerLabel { display: block; }
+@media (hover: hover) { .marker:hover .markerLabel { display: block; } }
+.mapEmpty {
+  position: absolute;
+  bottom: 14px;
+  left: 12px;
+  max-width: calc(100% - 24px);
+  padding: 7px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--ink-1);
+  background: var(--bg-1);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.inspector { min-height: 0; }
+.inspector :global(.explorer-bar) { min-height: 57px; }
+.inspectorBody { scrollbar-gutter: stable; scroll-padding: 8px; }
+.inspector h2:focus { outline: none; }
+.directoryFilters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-block: 7px 10px;
+}
+.directoryFilters select { flex: 1 1 8rem; min-width: 0; }
+.jurisdictions { display: grid; gap: 6px; }
+.jurisdiction {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  min-height: 57px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  text-align: left;
+}
+.jurisdiction:hover { border-color: var(--line-strong); background: var(--bg-2); }
+.jurisdictionTop { display: flex; align-items: center; gap: 7px; }
+.jurisdictionTop strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.jurisdictionTop > span { color: var(--ink-1); font-size: 11px; }
+.jurisdictionTop svg { flex: none; color: var(--ink-2); }
+.jurisdictionMeta { display: flex; align-items: center; gap: 4px 7px; flex-wrap: wrap; color: var(--ink-1); }
+.highRisk { color: #fe8585; }
+.shareTrack { display: block; height: 2px; overflow: hidden; border-radius: 2px; background: var(--bg-3); }
+.shareTrack i { display: block; height: 100%; background: color-mix(in srgb, var(--accent) 64%, var(--bg-3)); }
+.directoryEmpty { display: grid; justify-items: start; gap: 8px; padding: 8px 0; }
+.unavailable, .coverageNote { color: var(--ink-1); font-size: 11px; }
+.unavailable { margin-bottom: 8px; }
+.coverageNote { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px 16px; margin-top: 9px; }
+.coverageNote a { display: inline-flex; align-items: center; gap: 4px; }
+.coverageNote a:hover { color: var(--accent); }
+.scopeEmpty { padding: 32px 12px; }
+
+.groupDetails, .walletCard {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg-2);
+}
+.groupDetails h3, .providerSummary h3 { font-size: 16px; font-weight: 650; }
+.groupDetails dl { margin-top: 6px; }
+.groupDetails > p { margin-top: 8px; color: var(--ink-1); font-size: 11px; }
+.providerSummary { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
+.providerSummary :global(.explorer-entity-icon) { color: var(--accent); }
+.providerSummary p { color: var(--ink-1); font-size: 12px; }
+
+.detailMetrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--line);
+}
+.detailMetrics > div { padding: 8px; background: var(--bg-2); }
+.detailMetrics span, .detailMetrics strong { display: block; overflow-wrap: anywhere; }
+.detailMetrics span, .riskNote p, .detailSection p { color: var(--ink-1); font-size: 11px; }
+.detailMetrics strong { margin-top: 3px; }
+.riskNote { margin-block: 9px; padding: 2px 8px; border-left: 2px solid var(--line-strong); font-size: 12px; }
+.detailSection { display: grid; gap: 4px; margin-top: 14px; }
+.detailSection > button { justify-self: start; }
+.sectionHeading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sectionHeading h3 { font-weight: 650; }
+.walletCard { display: grid; gap: 6px; margin-top: 3px; }
+.walletCard select { width: 100%; }
+.address { color: var(--ink-0); overflow-wrap: anywhere; }
+.walletMeta, .walletActions { display: flex; flex-wrap: wrap; gap: 5px; }
+.walletMeta span {
+  padding: 2px 5px;
+  border-radius: 3px;
+  color: var(--ink-1);
+  background: var(--bg-3);
+  font-size: 10px;
+  text-transform: capitalize;
+}
+.walletActions { margin-top: 4px; }
+.walletActions :global(.btn-secondary) { padding: 5px 7px; font-size: 11px; }
+.flags { display: grid; gap: 5px; }
+.flags li { padding: 5px 7px; border-left: 2px solid var(--crit); background: var(--bg-1); }
+.flags strong { display: flex; align-items: center; gap: 5px; color: #fe8585; font-size: 11px; }
+
+.caseLinks { border: 1px solid var(--line); border-radius: 5px; }
+.caseLinks > li + li { border-top: 1px solid var(--line); }
+.caseLinks a { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 8px; }
+.caseLinks a:hover { background: var(--bg-2); }
+.caseLinks a svg { flex: none; color: var(--ink-2); }
+.caseLinks a small { display: block; color: var(--ink-1); overflow-wrap: anywhere; }
+
+@media (max-width: 59.99rem) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .viewport { height: clamp(13rem, 52vw, 32rem); }
+  .inspectorBody { flex: auto; overflow: visible; scrollbar-gutter: auto; }
+}
+
+@media (max-width: 34rem) {
+  .mapBar :global(.explorer-controls) { width: 100%; }
+  .mapBar .segment button { padding-inline: 6px; }
+  .mapBar :global(.explorer-zoom output) { min-width: 2.35rem; }
+  .layerIcon { display: none; }
+  .page :global(.workspace-metric) { padding: 8px 10px; }
+  .scopeActions { width: 100%; }
+  .casePicker { position: static; }
+  .casePicker .caseMenu { inset-inline: 8px; width: auto; }
+  .casePicker:not(:is(.scopeActions *)) .caseMenu { inset-inline: 8px; }
+}

@@ -1,5 +1,6 @@
 // API client for connecting to backend
 import axios, { AxiosInstance } from 'axios';
+import type { CaseWorkspace, EvidenceActivity, NoteActivity } from './case-workspace';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -28,8 +29,8 @@ class APIClient {
     return response.data;
   }
 
-  async getAnalysisResult(analysisId: string) {
-    const response = await this.client.get(`/api/v1/analysis/${analysisId}`);
+  async getAnalysisResult(analysisId: string, signal?: AbortSignal) {
+    const response = await this.client.get(`/api/v1/analysis/${encodeURIComponent(analysisId)}`, { signal });
     return response.data;
   }
 
@@ -62,14 +63,42 @@ class APIClient {
     search?: string;
     status?: string;
     no_owner?: boolean;
-  }) {
-    const response = await this.client.get('/api/v1/cases', { params });
+  }, signal?: AbortSignal) {
+    const response = await this.client.get('/api/v1/cases', { params, signal });
     return response.data as { cases: CaseRecord[]; count: number };
   }
 
-  async getCase(caseId: string) {
-    const response = await this.client.get(`/api/v1/cases/${caseId}`);
+  async getCase(caseId: string, signal?: AbortSignal) {
+    const response = await this.client.get(`/api/v1/cases/${encodeURIComponent(caseId)}`, { signal });
     return response.data as CaseRecord;
+  }
+
+  async listProviders(signal: AbortSignal) {
+    const response = await this.client.get<ProviderDirectory>('/api/v1/providers', { signal });
+    return response.data;
+  }
+
+  async getProviderDetails(name: string, signal: AbortSignal, options?: { chain?: string; offset?: number; limit?: number }) {
+    const response = await this.client.get<ProviderDetails>('/api/v1/providers/details', { params: { name, ...options }, signal });
+    return response.data;
+  }
+
+  async getCaseWorkspace(caseId: string, signal?: AbortSignal) {
+    const response = await this.client.get<CaseWorkspace>(`/api/v1/cases/${caseId}/workspace`, { signal });
+    return response.data;
+  }
+
+  async addCaseNote(caseId: string, body: string, requestId: string) {
+    const response = await this.client.post<NoteActivity>(`/api/v1/cases/${caseId}/notes`, {
+      body,
+      request_id: requestId,
+    });
+    return response.data;
+  }
+
+  async pinCaseEvidence(caseId: string, txHash: string) {
+    const response = await this.client.post<EvidenceActivity>(`/api/v1/cases/${caseId}/evidence`, { tx_hash: txHash });
+    return response.data;
   }
 
   async updateCaseStatus(caseId: string, status: 'open' | 'investigation' | 'closed') {
@@ -94,8 +123,13 @@ class APIClient {
 
   // Health check
   async healthCheck() {
-    const response = await this.client.get('/health');
+    const response = await this.client.get('/health', { timeout: 5000 });
     return response.data;
+  }
+
+  async searchWorkspace(query: string, signal: AbortSignal) {
+    const response = await this.client.get('/api/v1/search', { params: { q: query }, signal, timeout: 8000 });
+    return response.data as WorkspaceSearchResults;
   }
 
   // Big Data (Hadoop HDFS + Apache Spark) & Spark MLlib endpoints
@@ -185,6 +219,41 @@ class APIClient {
     );
     return response.data as WalletMLIntelligence;
   }
+}
+
+export interface WorkspaceSearchResults {
+  cases: { id: string; number: string; title: string }[];
+  wallets: { analysis_id: string | null; address: string; chain: string; label: string | null }[];
+  providers: { name: string; address: string }[];
+}
+
+export interface ProviderDetails {
+  checked_at: string;
+  last_verified: string | null;
+  wallet_count: number;
+  wallets: {
+    id: number;
+    address: string;
+    chain: string;
+    address_type: string | null;
+    source: string | null;
+    verified: boolean;
+    last_verified: string | null;
+    flags: { id: number; label: string | null; kind: string | null; source: string | null; listed_at: string | null }[];
+  }[];
+  cases: { id: string; number: string; title: string; status: CaseRecord['status'] }[];
+}
+
+export interface ProviderCoverage {
+  name: string;
+  aliases: string[];
+  types: string[];
+  chains: Record<string, { wallet_count: number; verified_count: number }>;
+}
+
+export interface ProviderDirectory {
+  checked_at: string;
+  providers: ProviderCoverage[];
 }
 
 export interface CaseRecord {
