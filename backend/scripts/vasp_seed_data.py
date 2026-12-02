@@ -30,7 +30,7 @@ ETHEREUM_VASPS = [
     ("0xDFd5293D8e347dFe59E90eFd55b2956a1343963d", "Binance", "hot_wallet", 95, True),
     ("0x56Eddb7aa87536c09CCc2793473599fD21A8b17F", "Binance", "hot_wallet", 90, True),
     ("0x9696f59E4d72E237BE84fFD425DCaD154Bf96976", "Binance", "hot_wallet", 90, True),
-    ("0x4976A4A02f38326660D17bf34b431dC6e2eb2327", "Binance", "cold_wallet", 90, True),
+    ("0x4976A4A02f38326660D17bf34b431dC6e2eb2327", "Binance", "hot_wallet", 90, True),  # Binance 20 (active payout hot wallet on Etherscan)
     ("0xF977814e90dA44bFA03b6295A0616a897441aceC", "Binance", "cold_wallet", 95, True),
     ("0x3f5CE5FBFe3E9af3971dD833D26bA9b5C936f0bE", "Binance", "hot_wallet", 95, True),
     ("0xD551234Ae421e3BCBA99A0Da6d736074f22192FF", "Binance", "hot_wallet", 95, True),

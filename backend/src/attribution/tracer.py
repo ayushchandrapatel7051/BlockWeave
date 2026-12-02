@@ -12,6 +12,7 @@ from collections import deque
 from src.blockchain import BlockchainFactory
 from src.blockchain.base import Transaction
 from src.utils.logger import logger
+from src.utils.time_utils import ensure_utc, format_utc_display, format_utc_iso
 from src.utils.config import settings
 
 
@@ -137,7 +138,8 @@ class TransactionTracer:
             "source": tx.from_address.lower(),
             "target": tx.to_address.lower(),
             "value": tx.value,
-            "timestamp": tx.timestamp.isoformat() if tx.timestamp else None,
+            "timestamp": format_utc_iso(tx.timestamp),
+            "timestamp_utc": format_utc_display(tx.timestamp),
             "block_number": tx.block_number,
             "fee": tx.fee,
             "status": tx.status,
@@ -652,7 +654,7 @@ class TransactionTracer:
             ))
 
             # Time-based analysis
-            timestamps = [tx.timestamp for tx in transactions if tx.timestamp]
+            timestamps = [ensure_utc(tx.timestamp) for tx in transactions if tx.timestamp]
             if timestamps:
                 time_diffs = [
                     (timestamps[i] - timestamps[i+1]).total_seconds()

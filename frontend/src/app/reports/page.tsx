@@ -1,7 +1,11 @@
 'use client';
 
-import { useState } from 'react';
-import { FileText, Download, FileSpreadsheet, FileJson, Calendar, Filter, Plus, Search } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { FileText, FileSpreadsheet, FileJson, ArrowUpRight, Search } from 'lucide-react';
+import Link from 'next/link';
+import { DataSource, formatDataTime } from '@/components/layout/DataSource';
+import { WorkspaceHeader, WorkspaceMetrics } from '@/components/layout/WorkspaceHeader';
+import apiClient, { type CaseRecord } from '@/lib/api';
 
 type Report = {
   id: string;
@@ -16,8 +20,28 @@ type Report = {
 };
 
 export default function ReportsPage() {
-  const [selectedType, setSelectedType] = useState<'all' | 'investigation' | 'compliance' | 'monthly'>('all');
+  const [view, setView] = useState<'drafts' | 'examples'>('drafts');
+  const [selectedType, setSelectedType] = useState<Report['type'] | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [cases, setCases] = useState<CaseRecord[] | null>(null);
+  const [checkedAt, setCheckedAt] = useState<string>();
+  const [error, setError] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setError(false);
+    apiClient.listCases()
+      .then(result => {
+        if (!active) return;
+        setCases([...result.cases].sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? '')));
+        setCheckedAt(new Date().toISOString());
+      })
+      .catch(() => {
+        if (active) setError(true);
+      });
+    return () => { active = false; };
+  }, [refresh]);
 
   const reports: Report[] = [
     {
@@ -83,6 +107,8 @@ export default function ReportsPage() {
                          report.createdBy.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesType && matchesSearch;
   });
+  const query = searchQuery.trim().toLowerCase();
+  const filteredCases = cases?.filter(record => [record.case_number, record.title, record.owner_name].some(value => value?.toLowerCase().includes(query))) ?? [];
 
   const getFormatIcon = (format: string) => {
     switch (format) {
@@ -107,377 +133,148 @@ export default function ReportsPage() {
   };
 
   return (
-    <main className="workspace" style={{ gridColumn: '2', gridRow: '2', display: 'flex', flexDirection: 'column' }}>
-      {/* Header */}
-      <div style={{ padding: '24px 32px', borderBottom: '1px solid var(--line)' }}>
-        <div style={{ marginBottom: '24px' }}>
-          <h1 style={{ fontSize: '28px', fontWeight: '600', color: 'var(--ink-0)', marginBottom: '6px' }}>
-            Reports & Documentation
-          </h1>
-          <p style={{ fontSize: '13px', color: 'var(--ink-3)' }}>
-            Generate and manage investigation reports, compliance documents, and data exports
-          </p>
+    <main className="workspace-page custom-scrollbar">
+      <div className="workspace-content">
+        <WorkspaceHeader
+          icon={FileText}
+          title="Reports"
+          description="Open report drafts generated from case evidence or browse report examples."
+          actions={<Link href="/cases" className="btn-secondary">Go to Cases <ArrowUpRight size={14} /></Link>}
+        />
+        <div className="workspace-toolbar mb-4" role="group" aria-label="Report views">
+          <button type="button" className={`mini-button ${view === 'drafts' ? 'active' : ''}`} aria-pressed={view === 'drafts'} onClick={() => { setView('drafts'); setSearchQuery(''); }}>Case drafts</button>
+          <button type="button" className={`mini-button ${view === 'examples' ? 'active' : ''}`} aria-pressed={view === 'examples'} onClick={() => { setView('examples'); setSearchQuery(''); }}>Examples</button>
         </div>
-
-        {/* Search and Filters */}
-        <div style={{ display: 'flex', gap: '12px', marginBottom: '24px' }}>
-          <div style={{ flex: 1, position: 'relative' }}>
-            <Search size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--ink-3)' }} />
-            <input
-              type="text"
-              placeholder="Search reports..."
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              style={{
-                width: '100%',
-                height: '40px',
-                paddingLeft: '40px',
-                paddingRight: '16px',
-                background: 'var(--bg-2)',
-                border: '1px solid var(--line-strong)',
-                borderRadius: '8px',
-                color: 'var(--ink-0)',
-                fontSize: '13px',
-                outline: 'none',
-                transition: 'border-color 0.15s',
-              }}
-              onFocus={(e) => e.target.style.borderColor = 'var(--accent)'}
-              onBlur={(e) => e.target.style.borderColor = 'var(--line-strong)'}
-            />
-          </div>
-
-          <select
-            value={selectedType}
-            onChange={e => setSelectedType(e.target.value as any)}
-            style={{
-              height: '40px',
-              padding: '0 36px 0 16px',
-              background: 'var(--bg-2)',
-              border: '1px solid var(--line-strong)',
-              borderRadius: '8px',
-              color: 'var(--ink-0)',
-              fontSize: '13px',
-              cursor: 'pointer',
-              appearance: 'none',
-              backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='%237a8794' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`,
-              backgroundRepeat: 'no-repeat',
-              backgroundPosition: 'right 16px center',
-            }}
-          >
-            <option value="all">All Types</option>
-            <option value="investigation">Investigation</option>
-            <option value="compliance">Compliance</option>
-            <option value="monthly">Monthly</option>
-          </select>
-
-          <button className="mini-button" style={{ height: '40px', padding: '0 16px' }}>
-            <Filter size={14} /> More Filters
-          </button>
-        </div>
-
-        {/* Quick Generate */}
-        <div style={{
-          padding: '20px',
-          background: 'var(--bg-2)',
-          border: '1px solid var(--line)',
-          borderRadius: '12px',
-        }}>
-          <h3 style={{ fontSize: '13px', fontWeight: '600', color: 'var(--ink-0)', marginBottom: '16px' }}>
-            Generate New Report
-          </h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
-            <button style={{
-              padding: '16px',
-              background: 'var(--bg-1)',
-              border: '1px solid var(--line-strong)',
-              borderRadius: '8px',
-              textAlign: 'left',
-              cursor: 'pointer',
-              transition: 'all 0.15s',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = 'var(--accent)';
-              e.currentTarget.style.background = 'var(--bg-3)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.borderColor = 'var(--line-strong)';
-              e.currentTarget.style.background = 'var(--bg-1)';
-            }}>
-              <div style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '8px',
-                background: 'rgba(245, 165, 36, 0.15)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                marginBottom: '12px',
-              }}>
-                <FileText size={18} color="var(--warn)" />
+        {view === 'drafts' ? (
+          <>
+            <DataSource source="Workspace cases" updatedAt={checkedAt} detail="Each draft is generated from its case notes and pinned transactions." />
+            {error && <div role="alert" className="workspace-callout mb-4">Could not load case drafts.<button className="btn-secondary" onClick={() => setRefresh(value => value + 1)}>Retry</button></div>}
+            <div className="workspace-toolbar mb-4">
+              <div className="workspace-search">
+                <Search size={16} aria-hidden="true" />
+                <input className="themed-input" aria-label="Search case drafts" placeholder="Case number, title, or owner…" type="search" value={searchQuery} onChange={event => setSearchQuery(event.target.value)} />
               </div>
-              <div style={{ fontSize: '13px', fontWeight: '600', color: 'var(--ink-0)', marginBottom: '4px' }}>
-                Investigation Report
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-                Detailed case analysis
-              </div>
-            </button>
-
-            <button style={{
-              padding: '16px',
-              background: 'var(--bg-1)',
-              border: '1px solid var(--line-strong)',
-              borderRadius: '8px',
-              textAlign: 'left',
-              cursor: 'pointer',
-              transition: 'all 0.15s',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = 'var(--accent)';
-              e.currentTarget.style.background = 'var(--bg-3)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.borderColor = 'var(--line-strong)';
-              e.currentTarget.style.background = 'var(--bg-1)';
-            }}>
-              <div style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '8px',
-                background: 'rgba(239, 76, 76, 0.15)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                marginBottom: '12px',
-              }}>
-                <FileText size={18} color="var(--crit)" />
-              </div>
-              <div style={{ fontSize: '13px', fontWeight: '600', color: 'var(--ink-0)', marginBottom: '4px' }}>
-                Compliance Report
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-                Regulatory docs
-              </div>
-            </button>
-
-            <button style={{
-              padding: '16px',
-              background: 'var(--bg-1)',
-              border: '1px solid var(--line-strong)',
-              borderRadius: '8px',
-              textAlign: 'left',
-              cursor: 'pointer',
-              transition: 'all 0.15s',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = 'var(--accent)';
-              e.currentTarget.style.background = 'var(--bg-3)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.borderColor = 'var(--line-strong)';
-              e.currentTarget.style.background = 'var(--bg-1)';
-            }}>
-              <div style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '8px',
-                background: 'rgba(87, 199, 138, 0.15)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                marginBottom: '12px',
-              }}>
-                <FileSpreadsheet size={18} color="var(--good)" />
-              </div>
-              <div style={{ fontSize: '13px', fontWeight: '600', color: 'var(--ink-0)', marginBottom: '4px' }}>
-                Data Export
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-                CSV/JSON export
-              </div>
-            </button>
-
-            <button style={{
-              padding: '16px',
-              background: 'var(--bg-1)',
-              border: '1px solid var(--line-strong)',
-              borderRadius: '8px',
-              textAlign: 'left',
-              cursor: 'pointer',
-              transition: 'all 0.15s',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = 'var(--accent)';
-              e.currentTarget.style.background = 'var(--bg-3)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.borderColor = 'var(--line-strong)';
-              e.currentTarget.style.background = 'var(--bg-1)';
-            }}>
-              <div style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '8px',
-                background: 'rgba(107, 163, 255, 0.15)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                marginBottom: '12px',
-              }}>
-                <Calendar size={18} color="var(--info)" />
-              </div>
-              <div style={{ fontSize: '13px', fontWeight: '600', color: 'var(--ink-0)', marginBottom: '4px' }}>
-                Monthly Summary
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-                Periodic overview
-              </div>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Reports List */}
-      <div style={{ flex: 1, overflow: 'auto', padding: '24px 32px' }} className="custom-scrollbar">
-        <div style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <h3 style={{ fontSize: '15px', fontWeight: '600', color: 'var(--ink-0)' }}>
-            Generated Reports ({filteredReports.length})
-          </h3>
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          {filteredReports.map(report => {
-            const typeInfo = getTypeLabel(report.type);
-            return (
-              <div
-                key={report.id}
-                style={{
-                  padding: '20px',
-                  background: 'var(--bg-1)',
-                  border: '1px solid var(--line)',
-                  borderRadius: '12px',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.borderColor = 'var(--accent)';
-                  e.currentTarget.style.background = 'var(--bg-2)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.borderColor = 'var(--line)';
-                  e.currentTarget.style.background = 'var(--bg-1)';
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'start', gap: '16px' }}>
-                  {/* Icon */}
-                  <div style={{
-                    width: '48px',
-                    height: '48px',
-                    borderRadius: '10px',
-                    background: 'var(--bg-3)',
-                    border: '1px solid var(--line-strong)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                  }}>
-                    {getFormatIcon(report.format)}
-                  </div>
-
-                  {/* Details */}
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <h4 style={{ fontSize: '15px', fontWeight: '600', color: 'var(--ink-0)', marginBottom: '8px' }}>
-                      {report.title}
-                    </h4>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '12px' }}>
-                      <span style={{
-                        padding: '4px 10px',
-                        borderRadius: '6px',
-                        background: `${typeInfo.color}20`,
-                        color: typeInfo.color,
-                        fontWeight: '600',
-                        fontSize: '11px',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.05em',
-                      }}>
-                        {typeInfo.label}
-                      </span>
-                      <span style={{ color: 'var(--ink-3)' }}>
-                        Created by {report.createdBy}
-                      </span>
-                      <span style={{ color: 'var(--ink-3)' }}>
-                        {report.createdAt}
-                      </span>
-                      <span style={{ color: 'var(--ink-3)' }}>
-                        {report.cases} cases
-                      </span>
-                      <span className="mono" style={{ color: 'var(--ink-3)' }}>
-                        {report.size}
-                      </span>
-                      <span className="mono" style={{
-                        padding: '4px 8px',
-                        borderRadius: '4px',
-                        background: 'var(--bg-3)',
-                        color: 'var(--ink-2)',
-                        fontSize: '10px',
-                        fontWeight: '600',
-                        textTransform: 'uppercase',
-                      }}>
-                        {report.format}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Download Button */}
-                  <button style={{
-                    padding: '10px 18px',
-                    background: 'var(--accent)',
-                    border: 'none',
-                    borderRadius: '8px',
-                    color: 'var(--bg-0)',
-                    fontSize: '13px',
-                    fontWeight: '600',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    transition: 'all 0.15s',
-                    flexShrink: 0,
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = '#ffb63d';
-                    e.currentTarget.style.transform = 'translateY(-1px)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'var(--accent)';
-                    e.currentTarget.style.transform = 'translateY(0)';
-                  }}>
-                    <Download size={14} />
-                    Download
-                  </button>
+            </div>
+            <section className="panel" aria-labelledby="drafts-title">
+              <div className="panel-header"><h2 id="drafts-title" className="panel-title">Case drafts{cases && ` (${filteredCases.length})`}</h2></div>
+              {filteredCases.length ? (
+                <div className="workspace-table-scroll">
+                  <table className="workspace-table text-left">
+                    <thead><tr><th scope="col">Case</th><th scope="col">Status</th><th scope="col">Case updated</th><th scope="col">Report</th></tr></thead>
+                    <tbody>
+                      {filteredCases.map(record => (
+                        <tr key={record.id}>
+                          <td><div className="mono text-xs text-ink-1">{record.case_number}</div><div className="font-semibold">{record.title}</div></td>
+                          <td className="capitalize">{record.status}</td>
+                          <td className="mono whitespace-nowrap text-ink-1">{record.updated_at ? formatDataTime(record.updated_at) : '—'}</td>
+                          <td><Link href={`/cases/${record.id}#report-draft`} className="mini-button whitespace-nowrap" aria-label={`Open report draft for ${record.case_number}`}>Open draft <ArrowUpRight size={14} /></Link></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
+              ) : (
+                <div className="workspace-empty">
+                  <FileText size={24} aria-hidden="true" />
+                  <strong>{error ? 'Case drafts unavailable' : !cases ? 'Loading case drafts…' : cases.length ? 'No drafts match your search' : 'No case drafts yet'}</strong>
+                  {cases?.length ? <button className="btn-secondary" onClick={() => setSearchQuery('')}>Clear search</button> : cases && <Link href="/cases" className="btn-secondary">Open Cases</Link>}
+                </div>
+              )}
+            </section>
+          </>
+        ) : (
+          <>
+            <DataSource source="Sample reports" sample detail="Examples of report formats and coverage." />
+            <WorkspaceMetrics metrics={[
+              { label: 'Sample reports', value: reports.length },
+              { label: 'Investigation reports', value: reports.filter(report => report.type === 'investigation').length },
+              { label: 'Formats', value: new Set(reports.map(report => report.format)).size },
+            ]} />
+            <div className="workspace-toolbar mb-4">
+              <div className="workspace-search">
+                <Search size={16} aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="Search reports"
+                  placeholder="Search by title or author…"
+                  value={searchQuery}
+                  onChange={event => setSearchQuery(event.target.value)}
+                  className="themed-input"
+                />
               </div>
-            );
-          })}
-        </div>
-
-        {filteredReports.length === 0 && (
-          <div style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            height: '300px',
-            color: 'var(--ink-3)',
-          }}>
-            <FileText size={48} style={{ marginBottom: '16px', opacity: 0.5 }} />
-            <div style={{ fontSize: '15px', fontWeight: '500', marginBottom: '8px' }}>
-              No reports found
+              <select
+                aria-label="Filter by report type"
+                value={selectedType}
+                onChange={event => setSelectedType(event.target.value as typeof selectedType)}
+                className="themed-select"
+              >
+                <option value="all">All types</option>
+                <option value="investigation">Investigation</option>
+                <option value="compliance">Compliance</option>
+                <option value="monthly">Monthly</option>
+                <option value="custom">Custom</option>
+              </select>
             </div>
-            <div style={{ fontSize: '13px' }}>
-              Try adjusting your search or filters
-            </div>
-          </div>
+            <section className="panel" aria-labelledby="reports-title">
+              <div className="panel-header">
+                <h2 id="reports-title" className="panel-title">Example report library ({filteredReports.length})</h2>
+              </div>
+              {filteredReports.length ? (
+                <div className="workspace-table-scroll">
+                  <table className="workspace-table text-left">
+                    <thead className="text-xs">
+                      <tr>
+                        <th scope="col">Report</th>
+                        <th scope="col">Type</th>
+                        <th scope="col">Created (UTC)</th>
+                        <th scope="col">Cases</th>
+                        <th scope="col">Format</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredReports.map(report => {
+                        const typeInfo = getTypeLabel(report.type);
+                        return (
+                          <tr key={report.id}>
+                            <td>
+                              <div className="flex min-w-52 items-center gap-3">
+                                <span className="feed-icon">{getFormatIcon(report.format)}</span>
+                                <div>
+                                  <div className="font-semibold">{report.title}</div>
+                                  <div className="mt-1 text-xs text-ink-2">{report.createdBy}</div>
+                                </div>
+                              </div>
+                            </td>
+                            <td>
+                              <span className="status-chip" style={{
+                                color: typeInfo.color,
+                                background: `color-mix(in srgb, ${typeInfo.color} 12%, transparent)`,
+                              }}>{typeInfo.label}</span>
+                            </td>
+                            <td className="mono whitespace-nowrap text-ink-1">{report.createdAt}</td>
+                            <td className="mono text-ink-1">{report.cases}</td>
+                            <td className="whitespace-nowrap">
+                              <span className="chain mono uppercase">{report.format}</span>
+                              <span className="ml-2 text-xs text-ink-2">{report.size}</span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="workspace-empty">
+                  <Search size={24} />
+                  <strong>No reports match your filters</strong>
+                  <button className="btn-secondary" onClick={() => {
+                    setSearchQuery('');
+                    setSelectedType('all');
+                  }}>Clear filters</button>
+                </div>
+              )}
+            </section>
+          </>
         )}
       </div>
     </main>

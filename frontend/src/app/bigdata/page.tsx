@@ -1,8 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DataSource } from '@/components/layout/DataSource';
+import { WorkspaceHeader, WorkspaceMetrics } from '@/components/layout/WorkspaceHeader';
 import {
   Activity,
+  ArrowRight,
   AlertTriangle,
   BarChart3,
   Cpu,
@@ -38,7 +41,16 @@ import apiClient, {
   type WalletMLIntelligence,
 } from '@/lib/api';
 
+const PIPELINE_STAGES = [
+  { title: 'Ingest transactions', detail: 'Store the multi-chain dataset in Parquet.', icon: HardDrive, tab: 'distributed' },
+  { title: 'Aggregate activity', detail: 'Summarize transactions by network and hour.', icon: BarChart3, tab: 'analytics' },
+  { title: 'Train and evaluate', detail: 'Measure Spark MLlib model performance.', icon: Cpu, tab: 'performance' },
+  { title: 'Score wallets', detail: 'Review anomalies, classifications, and clusters.', icon: ShieldAlert, tab: 'wallet' },
+] as const;
+
 type SectionTab = 'analytics' | 'wallet' | 'performance' | 'distributed';
+
+const compactNumber = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 
 function formatBytes(bytes: number | undefined | null): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -75,7 +87,11 @@ export default function BigDataMLPage() {
   const [tab, setTab] = useState<SectionTab>('analytics');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [jobError, setJobError] = useState<string | null>(null);
+  const requestId = useRef(0);
+  const pendingRequest = useRef<number | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [runtimeCheckedAt, setRuntimeCheckedAt] = useState<string>();
 
   // Real backend payloads
   const [clusterStatus, setClusterStatus] = useState<BigDataStatusResponse | null>(null);
@@ -99,9 +115,12 @@ export default function BigDataMLPage() {
   const [walletError, setWalletError] = useState<string | null>(null);
   const [submittingJob, setSubmittingJob] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (showLoading = true) => {
+    if (!showLoading && pendingRequest.current !== null) return;
+    const request = ++requestId.current;
+    pendingRequest.current = request;
+    if (showLoading) setLoading(true);
     try {
-      setError(null);
       const netParam = networkFilter || undefined;
       const [st, an, anom, clf, clu, ev, jb] = await Promise.allSettled([
         apiClient.getBigDataStatus(),
@@ -113,8 +132,10 @@ export default function BigDataMLPage() {
         apiClient.listBigDataJobs(25),
       ]);
 
-      if (st.status === 'fulfilled') setClusterStatus(st.value);
-      if (an.status === 'fulfilled') setAnalytics(an.value);
+      if (request !== requestId.current) return;
+      setClusterStatus(st.status === 'fulfilled' ? st.value : null);
+      if (st.status === 'fulfilled') setRuntimeCheckedAt(new Date().toISOString());
+      setAnalytics(an.status === 'fulfilled' ? an.value : null);
       if (anom.status === 'fulfilled') {
         setAnomalies(anom.value.wallets || []);
         setAnomalyMeta({ algorithm: anom.value.algorithm, version: anom.value.model_version });
@@ -124,16 +145,18 @@ export default function BigDataMLPage() {
       if (ev.status === 'fulfilled') setEvaluation(ev.value);
       if (jb.status === 'fulfilled') setJobs(jb.value.jobs || []);
 
-      if (st.status === 'rejected' && an.status === 'rejected') {
-        setError('Unable to connect to Big Data & ML backend API. Verify FastAPI is running on port 8000.');
-      }
+      setError(st.status === 'rejected' && an.status === 'rejected'
+        ? 'The analytics and cluster endpoints did not respond. Check the FastAPI service, then retry.'
+        : null);
     } finally {
-      setLoading(false);
+      if (pendingRequest.current === request) pendingRequest.current = null;
+      if (request === requestId.current) setLoading(false);
     }
   }, [networkFilter]);
 
   useEffect(() => {
     loadAll();
+    return () => { requestId.current += 1; };
   }, [loadAll]);
 
   // Poll automatically while any Spark job is queued or running
@@ -145,7 +168,7 @@ export default function BigDataMLPage() {
   useEffect(() => {
     if (!hasActiveJob) return;
     const id = setInterval(() => {
-      loadAll();
+      loadAll(false);
     }, 3000);
     return () => clearInterval(id);
   }, [hasActiveJob, loadAll]);
@@ -162,7 +185,7 @@ export default function BigDataMLPage() {
   ) => {
     try {
       setSubmittingJob(true);
-      setError(null);
+      setJobError(null);
       const res = await apiClient.startBigDataJob({
         job_type: jobType,
         network: networkFilter || null,
@@ -174,7 +197,7 @@ export default function BigDataMLPage() {
       await loadAll();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to submit Spark job';
-      setError(msg);
+      setJobError(msg);
     } finally {
       setSubmittingJob(false);
     }
@@ -201,6 +224,10 @@ export default function BigDataMLPage() {
   };
 
   const latestJob = jobs[0] ?? null;
+  const canRun = Boolean(clusterStatus?.spark.spark_available) && !error && !submittingJob;
+  const modelCount = clusterStatus ? Object.keys(clusterStatus.models?.models ?? {}).length : null;
+  const analyticsReady = Boolean(analytics);
+  const serviceStatus = error ? 'Unavailable' : clusterStatus || analytics ? 'Connected' : 'Connecting';
 
   // Build ROC series merged across compared models for Recharts
   const rocSeriesData = useMemo(() => {
@@ -230,148 +257,98 @@ export default function BigDataMLPage() {
   }, [analytics]);
 
   return (
-    <main
-      className="workspace"
-      style={{
-        gridColumn: '2',
-        gridRow: '2',
-        display: 'flex',
-        flexDirection: 'column',
-        overflowY: 'auto',
-        background: 'var(--bg-0)',
-      }}
-    >
-      {/* Header Bar */}
-      <div style={{ padding: '20px 28px', borderBottom: '1px solid var(--line)', background: 'var(--bg-1)' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '16px' }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
-              <Cpu size={20} color="var(--accent)" />
-              <h1 style={{ fontSize: '22px', fontWeight: 600, color: 'var(--ink-0)', margin: 0 }}>
-                Big Data &amp; ML Intelligence
-              </h1>
-              <span className="chain mono">HADOOP HDFS · APACHE SPARK · MLLIB</span>
+    <main className="workspace-page custom-scrollbar">
+      <div className="workspace-content investigator-page">
+        <WorkspaceHeader
+          icon={Cpu}
+          title="Big Data & ML"
+          description="Monitor ingestion, Spark execution, and wallet model results across supported networks."
+          actions={
+            <>
+              <select
+                className="themed-select mono"
+                value={networkFilter}
+                onChange={(e) => setNetworkFilter(e.target.value)}
+                aria-label="Filter network"
+              >
+                <option value="">ALL NETWORKS</option>
+                <option value="ethereum">ETHEREUM</option>
+                <option value="bitcoin">BITCOIN</option>
+                <option value="tron">TRON</option>
+                <option value="bnb">BNB CHAIN</option>
+                <option value="polygon">POLYGON</option>
+              </select>
+
+              <button
+                className="btn-secondary"
+                onClick={() => loadAll()}
+                disabled={loading}
+              >
+                <RefreshCw size={14} /> {loading ? 'Refreshing…' : 'Refresh'}
+              </button>
+
+              <button
+                className="btn-primary"
+                onClick={() => triggerJob('full_pipeline', { ingest_sample_dataset: true })}
+                disabled={!canRun || hasActiveJob}
+              >
+                <Play size={13} /> {submittingJob ? 'Submitting...' : 'Run Full Spark Pipeline'}
+              </button>
+            </>
+          }
+        />
+
+        {analytics && tab === 'analytics' && <DataSource
+          source={`Spark analytics · ${analytics.storage_backend || 'Parquet'}`}
+          updatedAt={analytics.generated_at}
+          timeLabel="Computed"
+          detail={analytics.ingestion_batches?.length ? `Most recent ingest source ${analytics.ingestion_batches.at(-1)?.source}` : undefined}
+        />}
+        {tab !== 'analytics' && clusterStatus && <DataSource source="Spark and model registry API" updatedAt={runtimeCheckedAt} timeLabel="Runtime checked" />}
+        <div className="pipeline-overview">
+          <section className="panel" aria-labelledby="pipeline-title">
+            <div className="explorer-bar">
+              <h2 className="font-semibold" id="pipeline-title">Spark pipeline</h2>
+              <span className="text-xs text-ink-1">{hasActiveJob ? 'Job in progress' : 'Sample dataset available'}</span>
             </div>
-            <p style={{ fontSize: '12px', color: 'var(--ink-2)', margin: 0 }}>
-              Distributed blockchain transaction analytics, wallet anomaly detection, supervised classification, and behavioural clustering
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-            <select
-              className="themed-select mono"
-              style={{ height: '32px', fontSize: '11px' }}
-              value={networkFilter}
-              onChange={(e) => setNetworkFilter(e.target.value)}
-              aria-label="Filter network"
-            >
-              <option value="">ALL NETWORKS</option>
-              <option value="ethereum">ETHEREUM</option>
-              <option value="bitcoin">BITCOIN</option>
-              <option value="tron">TRON</option>
-              <option value="bnb">BNB CHAIN</option>
-              <option value="polygon">POLYGON</option>
-            </select>
-
-            <button
-              className="mini-button"
-              style={{ height: '32px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-              onClick={() => loadAll()}
-              disabled={loading}
-            >
-              <RefreshCw size={12} /> Refresh
-            </button>
-
-            <button
-              className="btn-primary"
-              style={{ height: '32px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-              onClick={() => triggerJob('full_pipeline', { ingest_sample_dataset: true })}
-              disabled={submittingJob}
-            >
-              <Play size={13} /> {submittingJob ? 'Submitting...' : 'Run Full Spark Pipeline'}
-            </button>
-          </div>
+            <ol className="pipeline-stages">
+              {PIPELINE_STAGES.map(({ title, detail, icon: Icon, tab: stageTab }) => (
+                <li key={title}>
+                  <button className="pipeline-step" aria-pressed={tab === stageTab} onClick={() => setTab(stageTab)}>
+                    <span className="explorer-entity-icon"><Icon size={16} /></span>
+                    <strong>{title}</strong>
+                    <small>{detail}</small>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </section>
+          <aside className="panel" aria-labelledby="cluster-title">
+            <div className="explorer-bar">
+              <h2 className="font-semibold" id="cluster-title">Runtime</h2>
+              <span className="pipeline-state" data-state={serviceStatus}>{serviceStatus}</span>
+            </div>
+            <dl className="explorer-facts pipeline-runtime">
+              <div><dt>Storage</dt><dd>{clusterStatus ? clusterStatus.hdfs.hdfs_connected ? 'HDFS connected' : 'Local fallback' : '—'}</dd></div>
+              <div><dt>Spark</dt><dd>{clusterStatus ? clusterStatus.spark.session_active ? 'Session active' : clusterStatus.spark.spark_available ? 'Ready to start' : 'Unavailable' : '—'}</dd></div>
+              <div><dt>Model registry</dt><dd className="mono">{modelCount ?? '—'}</dd></div>
+              <div><dt>Latest job</dt><dd className="capitalize">{latestJob?.status ?? (clusterStatus ? 'No jobs yet' : '—')}</dd></div>
+            </dl>
+          </aside>
         </div>
-
-        {/* Live Infrastructure Strip */}
-        <div
-          className="mono"
-          style={{
-            marginTop: '14px',
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: '16px',
-            fontSize: '11px',
-            color: 'var(--ink-2)',
-            padding: '8px 12px',
-            background: 'var(--bg-2)',
-            border: '1px solid var(--line)',
-            borderRadius: '5px',
-          }}
-        >
-          <span>
-            HDFS:{' '}
-            <b style={{ color: clusterStatus?.hdfs.hdfs_connected ? 'var(--good)' : 'var(--warn)' }}>
-              {clusterStatus?.hdfs.hdfs_connected ? 'CONNECTED' : 'LOCAL FALLBACK'}
-            </b>{' '}
-            ({clusterStatus?.hdfs.storage_backend ?? 'unknown'})
-          </span>
-          <span>
-            SPARK MASTER:{' '}
-            <b style={{ color: 'var(--info)' }}>
-              {clusterStatus?.spark.active_master || clusterStatus?.spark.configured_master || '—'}
-            </b>
-          </span>
-          <span>
-            LATEST JOB:{' '}
-            <b style={{ color: latestJob?.status === 'failed' ? 'var(--crit)' : latestJob?.status === 'completed' ? 'var(--good)' : 'var(--accent)' }}>
-              {latestJob ? `${latestJob.job_type} (${latestJob.status.toUpperCase()})` : 'NONE'}
-            </b>
-          </span>
-          <span>
-            REGISTERED MODELS:{' '}
-            <b style={{ color: 'var(--ink-0)' }}>
-              {Object.keys(clusterStatus?.models?.models ?? {}).length}
-            </b>
-          </span>
-        </div>
-
-        {statusMessage && (
-          <div
-            className="mono"
-            style={{
-              marginTop: '10px',
-              padding: '8px 12px',
-              background: 'rgba(107,163,255,0.1)',
-              border: '1px solid var(--info)',
-              borderRadius: '4px',
-              color: 'var(--info)',
-              fontSize: '11px',
-            }}
-          >
-            {statusMessage}
-          </div>
-        )}
 
         {error && (
-          <div
-            className="mono"
-            style={{
-              marginTop: '10px',
-              padding: '8px 12px',
-              background: 'rgba(239,76,76,0.12)',
-              border: '1px solid var(--crit)',
-              borderRadius: '4px',
-              color: 'var(--crit)',
-              fontSize: '11px',
-            }}
-          >
-            {error}
+          <div className="workspace-callout" role="alert">
+            <AlertTriangle size={18} aria-hidden="true" />
+            <div><strong>Big Data service unavailable</strong><p>{error}</p></div>
+            <button className="btn-secondary" disabled={loading} onClick={() => loadAll()}><RefreshCw size={14} /> Retry connection</button>
           </div>
         )}
+        {jobError && <div className="workspace-callout" role="alert"><AlertTriangle size={18} /><div><strong>Spark job submission failed</strong><p>{jobError}</p></div></div>}
+        {statusMessage && <div className="workspace-callout workspace-callout-info" role="status"><Activity size={18} /><p>{statusMessage}</p></div>}
 
         {/* Section Tabs */}
-        <div style={{ display: 'flex', gap: '8px', marginTop: '16px' }}>
+        <div className="workspace-toolbar pipeline-tabs mt-4" role="group" aria-label="Intelligence sections">
           {(
             [
               { id: 'analytics', label: 'Transaction Analytics', Icon: Database },
@@ -384,6 +361,7 @@ export default function BigDataMLPage() {
               key={id}
               className={`mini-button ${tab === id ? 'active' : ''}`}
               style={{ height: '32px', padding: '0 12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              aria-pressed={tab === id}
               onClick={() => setTab(id)}
             >
               <Icon size={13} />
@@ -391,72 +369,32 @@ export default function BigDataMLPage() {
             </button>
           ))}
         </div>
-      </div>
 
-      {/* Main Content */}
-      <div style={{ padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <div className="mt-4 flex flex-col gap-4">
         {/* ================= 1. TRANSACTION ANALYTICS ================= */}
         {tab === 'analytics' && (
           <>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: '12px' }}>
-              <div className="panel" style={{ padding: '16px', border: '1px solid var(--line)', borderRadius: '6px' }}>
-                <div className="metric-label">TRANSACTIONS PROCESSED</div>
-                <div className="metric-value mono">{(analytics?.total_transactions ?? 0).toLocaleString()}</div>
-                <div style={{ fontSize: '11px', color: 'var(--ink-2)' }}>
-                  Throughput: {analytics?.throughput_tx_per_sec?.toLocaleString() ?? 0} tx/s
-                </div>
-              </div>
-              <div className="panel" style={{ padding: '16px', border: '1px solid var(--line)', borderRadius: '6px' }}>
-                <div className="metric-label">WALLETS ANALYSED</div>
-                <div className="metric-value mono">{(analytics?.unique_wallets ?? 0).toLocaleString()}</div>
-                <div style={{ fontSize: '11px', color: 'var(--ink-2)' }}>
-                  Distinct senders &amp; receivers
-                </div>
-              </div>
-              <div className="panel" style={{ padding: '16px', border: '1px solid var(--line)', borderRadius: '6px' }}>
-                <div className="metric-label">PARQUET DATASET SIZE</div>
-                <div className="metric-value mono">{formatBytes(analytics?.dataset_bytes)}</div>
-                <div style={{ fontSize: '11px', color: 'var(--ink-2)' }}>
-                  {analytics?.dataset_files ?? 0} file(s) · {analytics?.storage_backend ?? '—'}
-                </div>
-              </div>
-              <div className="panel" style={{ padding: '16px', border: '1px solid var(--line)', borderRadius: '6px' }}>
-                <div className="metric-label">SPARK PROCESSING TIME</div>
-                <div className="metric-value mono">{analytics?.processing_duration_seconds?.toFixed(2) ?? '0.00'}s</div>
-                <div style={{ fontSize: '11px', color: 'var(--ink-2)' }}>
-                  Last analytics run
-                </div>
-              </div>
-              <div className="panel" style={{ padding: '16px', border: '1px solid var(--line)', borderRadius: '6px' }}>
-                <div className="metric-label">SPARK JOB STATUS</div>
-                <div
-                  className="metric-value mono"
-                  style={{
-                    fontSize: '18px',
-                    marginTop: '10px',
-                    color: hasActiveJob ? 'var(--accent)' : latestJob?.status === 'failed' ? 'var(--crit)' : 'var(--good)',
-                  }}
-                >
-                  {hasActiveJob ? 'RUNNING' : latestJob ? latestJob.status.toUpperCase() : 'IDLE'}
-                </div>
-                <div style={{ fontSize: '11px', color: 'var(--ink-2)' }}>
-                  {latestJob ? latestJob.job_type : 'No jobs run yet'}
-                </div>
-              </div>
-            </div>
+            <WorkspaceMetrics metrics={[
+              { label: 'Transactions processed', value: analytics?.total_transactions.toLocaleString() ?? '—', detail: analyticsReady ? <>{analytics?.throughput_tx_per_sec?.toLocaleString() ?? 0} tx/s</> : undefined },
+              { label: 'Wallets analyzed', value: analytics?.unique_wallets.toLocaleString() ?? '—', detail: 'Distinct senders and receivers' },
+              { label: 'Parquet dataset', value: analyticsReady ? formatBytes(analytics?.dataset_bytes) : '—', detail: analyticsReady ? <>{analytics?.dataset_files ?? 0} files · {analytics?.storage_backend ?? '—'}</> : undefined },
+              { label: 'Spark processing time', value: analyticsReady ? <>{analytics?.processing_duration_seconds?.toFixed(2) ?? '0.00'}s</> : '—', detail: 'Last analytics run' },
+            ]} />
 
             {!analytics || analytics.total_transactions === 0 ? (
-              <div className="panel" style={{ padding: '32px', border: '1px solid var(--line)', borderRadius: '6px', textAlign: 'center' }}>
-                <HardDrive size={28} color="var(--ink-3)" style={{ margin: '0 auto 10px' }} />
-                <div style={{ color: 'var(--ink-0)', fontWeight: 600, marginBottom: '6px' }}>
-                  No transactions ingested into HDFS Parquet yet
-                </div>
-                <p style={{ color: 'var(--ink-2)', fontSize: '12px', maxWidth: '520px', margin: '0 auto 16px' }}>
-                  Click &ldquo;Run Full Spark Pipeline&rdquo; above to ingest the sample multi-chain transaction dataset, run Spark distributed analytics, extract wallet behavioural features, train &amp; evaluate MLlib models, and score wallets.
-                </p>
-              </div>
+              <section className="panel workspace-service-state">
+                <span className="workspace-service-icon"><Database size={22} aria-hidden="true" /></span>
+                <h3>{loading ? 'Loading transaction analytics…' : !analytics ? 'Transaction analytics unavailable' : networkFilter ? 'No transactions on this network' : 'Ingest a transaction dataset'}</h3>
+                <p>{!analytics
+                  ? 'Network activity and throughput appear here when the analytics endpoint can read the dataset.'
+                  : networkFilter
+                    ? 'Choose all networks to check for activity on other chains.'
+                    : 'Run the Spark pipeline with the sample dataset to populate transaction trends and wallet scores.'}</p>
+                {!loading && analyticsReady && networkFilter && <button className="btn-secondary" onClick={() => setNetworkFilter('')}>Show all networks <ArrowRight size={14} /></button>}
+                {!loading && analyticsReady && !networkFilter && <button className="btn-primary" disabled={!canRun || hasActiveJob} onClick={() => triggerJob('full_pipeline', { ingest_sample_dataset: true })}><Play size={14} /> Run sample pipeline</button>}
+              </section>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+              <div className="workspace-grid">
                 <div className="panel" style={{ padding: '16px', border: '1px solid var(--line)', borderRadius: '6px' }}>
                   <div className="panel-title" style={{ marginBottom: '12px' }}>
                     <Activity size={14} color="var(--accent)" /> Transactions by Network (Spark Aggregated)
@@ -466,11 +404,11 @@ export default function BigDataMLPage() {
                       <BarChart data={analytics.networks}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#232b34" />
                         <XAxis dataKey="network" stroke="#7a8794" fontSize={11} />
-                        <YAxis stroke="#7a8794" fontSize={11} />
+                        <YAxis stroke="#84909c" fontSize={11} tickFormatter={value => compactNumber.format(value)} />
                         <Tooltip contentStyle={{ background: '#151a20', border: '1px solid #2d3844', fontSize: 12 }} />
                         <Legend />
-                        <Bar dataKey="tx_count" name="Transactions" fill="#f5a524" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="unique_senders" name="Unique Senders" fill="#6ba3ff" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="tx_count" name="Transactions" fill="#f5a524" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                        <Bar dataKey="unique_senders" name="Unique Senders" fill="#6ba3ff" radius={[4, 4, 0, 0]} isAnimationActive={false} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -485,9 +423,9 @@ export default function BigDataMLPage() {
                       <LineChart data={analytics.hourly_distribution}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#232b34" />
                         <XAxis dataKey="hour_utc" stroke="#7a8794" fontSize={11} />
-                        <YAxis stroke="#7a8794" fontSize={11} />
+                        <YAxis stroke="#84909c" fontSize={11} tickFormatter={value => compactNumber.format(value)} />
                         <Tooltip contentStyle={{ background: '#151a20', border: '1px solid #2d3844', fontSize: 12 }} />
-                        <Line type="monotone" dataKey="tx_count" name="Tx Count" stroke="#57c78a" strokeWidth={2} dot={false} />
+                        <Line type="monotone" dataKey="tx_count" name="Tx Count" stroke="#57c78a" strokeWidth={2} dot={false} isAnimationActive={false} />
                       </LineChart>
                     </ResponsiveContainer>
                   </div>
@@ -552,7 +490,7 @@ export default function BigDataMLPage() {
                   <div style={{ color: 'var(--ink-2)', fontSize: '12px' }}>{walletIntel.message}</div>
                 ) : (
                   <>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '12px', marginBottom: '16px' }}>
+                    <div className="workspace-grid mb-4">
                       <div style={{ padding: '12px', background: 'var(--bg-2)', border: '1px solid var(--line)', borderRadius: '5px' }}>
                         <div className="metric-label">ANOMALY SCORE</div>
                         <div
@@ -652,7 +590,7 @@ export default function BigDataMLPage() {
                     {/* Behavioural Features Grid */}
                     <div>
                       <div className="metric-label" style={{ marginBottom: '8px' }}>SPARK-EXTRACTED BEHAVIOURAL FEATURES</div>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '8px' }}>
+                      <div className="workspace-grid">
                         {Object.entries(walletIntel.behavioural_features ?? {}).map(([k, v]) => (
                           <div key={k} style={{ padding: '8px 10px', background: 'var(--bg-2)', border: '1px solid var(--line)', borderRadius: '4px' }}>
                             <div className="mono" style={{ fontSize: '10px', color: 'var(--ink-2)' }}>{k}</div>
@@ -669,7 +607,7 @@ export default function BigDataMLPage() {
             )}
 
             {/* Anomalies & Clusters Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '16px' }}>
+            <div className="workspace-grid">
               <div className="panel" style={{ border: '1px solid var(--line)', borderRadius: '6px', overflow: 'hidden' }}>
                 <div className="panel-header">
                   <div className="panel-title">
@@ -815,7 +753,7 @@ export default function BigDataMLPage() {
                 <p style={{ color: 'var(--ink-2)', fontSize: '12px', marginBottom: '16px' }}>
                   Train and evaluate Random Forest, Logistic Regression, and Gradient-Boosted Trees on the genuine labelled Ethereum dataset using Spark MLlib.
                 </p>
-                <button className="btn-primary" onClick={() => triggerJob('ml_training')} disabled={submittingJob}>
+                <button className="btn-primary" onClick={() => triggerJob('ml_training')} disabled={!canRun}>
                   Train &amp; Evaluate Spark MLlib Models
                 </button>
               </div>
@@ -831,7 +769,7 @@ export default function BigDataMLPage() {
                 </div>
 
                 {/* Model Comparison Table + Bar Chart */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '16px' }}>
+                <div className="workspace-grid">
                   <div className="panel" style={{ border: '1px solid var(--line)', borderRadius: '6px', overflow: 'hidden' }}>
                     <div className="panel-header">
                       <div className="panel-title">Spark MLlib Model Comparison (Measured Holdout)</div>
@@ -878,10 +816,10 @@ export default function BigDataMLPage() {
                           <YAxis domain={[0, 1]} stroke="#7a8794" fontSize={11} />
                           <Tooltip contentStyle={{ background: '#151a20', border: '1px solid #2d3844', fontSize: 12 }} />
                           <Legend />
-                          <Bar dataKey="accuracy" name="Accuracy" fill="#f5a524" />
-                          <Bar dataKey="precision" name="Precision" fill="#6ba3ff" />
-                          <Bar dataKey="recall" name="Recall" fill="#57c78a" />
-                          <Bar dataKey="f1_score" name="F1-Score" fill="#c084fc" />
+                          <Bar dataKey="accuracy" name="Accuracy" fill="#f5a524" isAnimationActive={false} />
+                          <Bar dataKey="precision" name="Precision" fill="#6ba3ff" isAnimationActive={false} />
+                          <Bar dataKey="recall" name="Recall" fill="#57c78a" isAnimationActive={false} />
+                          <Bar dataKey="f1_score" name="F1-Score" fill="#c084fc" isAnimationActive={false} />
                         </BarChart>
                       </ResponsiveContainer>
                     </div>
@@ -889,7 +827,7 @@ export default function BigDataMLPage() {
                 </div>
 
                 {/* Confusion Matrix + ROC Curve + Anomaly Detection Eval */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '16px' }}>
+                <div className="workspace-grid">
                   {/* Confusion Matrix */}
                   <div className="panel" style={{ padding: '16px', border: '1px solid var(--line)', borderRadius: '6px' }}>
                     <div className="panel-title" style={{ marginBottom: '12px' }}>
@@ -946,8 +884,8 @@ export default function BigDataMLPage() {
                             <XAxis dataKey="fpr" type="number" domain={[0, 1]} stroke="#7a8794" fontSize={10} />
                             <YAxis domain={[0, 1]} stroke="#7a8794" fontSize={10} />
                             <Tooltip contentStyle={{ background: '#151a20', border: '1px solid #2d3844', fontSize: 11 }} />
-                            <Line type="monotone" dataKey="tpr" name="TPR" stroke="#f5a524" strokeWidth={2} dot={false} />
-                            <Line type="linear" dataKey="baseline" name="Random" stroke="#4e5966" strokeDasharray="4 4" dot={false} />
+                            <Line type="monotone" dataKey="tpr" name="TPR" stroke="#f5a524" strokeWidth={2} dot={false} isAnimationActive={false} />
+                            <Line type="linear" dataKey="baseline" name="Random" stroke="#4e5966" strokeDasharray="4 4" dot={false} isAnimationActive={false} />
                           </LineChart>
                         </ResponsiveContainer>
                       </div>
@@ -1009,22 +947,22 @@ export default function BigDataMLPage() {
             <div className="panel" style={{ padding: '16px', border: '1px solid var(--line)', borderRadius: '6px' }}>
               <div className="panel-title" style={{ marginBottom: '12px' }}>Submit Asynchronous Apache Spark Jobs</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                <button className="btn-primary" style={{ height: '32px', fontSize: '12px' }} disabled={submittingJob} onClick={() => triggerJob('full_pipeline', { ingest_sample_dataset: true })}>
+                <button className="btn-primary" style={{ height: '32px', fontSize: '12px' }} disabled={!canRun} onClick={() => triggerJob('full_pipeline', { ingest_sample_dataset: true })}>
                   Full Pipeline + Sample Ingest
                 </button>
-                <button className="mini-button" style={{ height: '32px' }} disabled={submittingJob} onClick={() => triggerJob('transaction_analytics')}>
+                <button className="mini-button" style={{ height: '32px' }} disabled={!canRun} onClick={() => triggerJob('transaction_analytics')}>
                   Transaction Analytics Job
                 </button>
-                <button className="mini-button" style={{ height: '32px' }} disabled={submittingJob} onClick={() => triggerJob('wallet_aggregation')}>
+                <button className="mini-button" style={{ height: '32px' }} disabled={!canRun} onClick={() => triggerJob('wallet_aggregation')}>
                   Wallet Feature Aggregation
                 </button>
-                <button className="mini-button" style={{ height: '32px' }} disabled={submittingJob} onClick={() => triggerJob('ml_training')}>
+                <button className="mini-button" style={{ height: '32px' }} disabled={!canRun} onClick={() => triggerJob('ml_training')}>
                   Train &amp; Evaluate Spark MLlib
                 </button>
-                <button className="mini-button" style={{ height: '32px' }} disabled={submittingJob} onClick={() => triggerJob('batch_scoring')}>
+                <button className="mini-button" style={{ height: '32px' }} disabled={!canRun} onClick={() => triggerJob('batch_scoring')}>
                   Batch Wallet Scoring
                 </button>
-                <button className="mini-button" style={{ height: '32px' }} disabled={submittingJob} onClick={() => triggerJob('benchmark')}>
+                <button className="mini-button" style={{ height: '32px' }} disabled={!canRun} onClick={() => triggerJob('benchmark')}>
                   Python vs Spark Benchmark
                 </button>
               </div>
@@ -1073,7 +1011,7 @@ export default function BigDataMLPage() {
             </div>
 
             {/* Dataset Growth + Python vs Spark Benchmark */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+            <div className="workspace-grid">
               <div className="panel" style={{ padding: '16px', border: '1px solid var(--line)', borderRadius: '6px' }}>
                 <div className="panel-title" style={{ marginBottom: '10px' }}>Incremental Dataset Growth Analytics</div>
                 {growthSeries.length === 0 ? (
@@ -1087,8 +1025,8 @@ export default function BigDataMLPage() {
                         <YAxis stroke="#7a8794" fontSize={11} />
                         <Tooltip contentStyle={{ background: '#151a20', border: '1px solid #2d3844', fontSize: 12 }} />
                         <Legend />
-                        <Line type="monotone" dataKey="cumulative" name="Cumulative Stored Txs" stroke="#57c78a" strokeWidth={2} />
-                        <Line type="monotone" dataKey="newRecords" name="New Txs in Batch" stroke="#f5a524" strokeWidth={2} />
+                        <Line type="monotone" dataKey="cumulative" name="Cumulative Stored Txs" stroke="#57c78a" strokeWidth={2} isAnimationActive={false} />
+                        <Line type="monotone" dataKey="newRecords" name="New Txs in Batch" stroke="#f5a524" strokeWidth={2} isAnimationActive={false} />
                       </LineChart>
                     </ResponsiveContainer>
                   </div>
@@ -1111,8 +1049,8 @@ export default function BigDataMLPage() {
                           <YAxis stroke="#7a8794" fontSize={11} unit="s" />
                           <Tooltip contentStyle={{ background: '#151a20', border: '1px solid #2d3844', fontSize: 12 }} />
                           <Legend />
-                          <Line type="monotone" dataKey="python_seconds" name="Python (s)" stroke="#6ba3ff" strokeWidth={2} />
-                          <Line type="monotone" dataKey="spark_seconds" name="Spark (s)" stroke="#f5a524" strokeWidth={2} />
+                          <Line type="monotone" dataKey="python_seconds" name="Python (s)" stroke="#6ba3ff" strokeWidth={2} isAnimationActive={false} />
+                          <Line type="monotone" dataKey="spark_seconds" name="Spark (s)" stroke="#f5a524" strokeWidth={2} isAnimationActive={false} />
                         </LineChart>
                       </ResponsiveContainer>
                     </div>
@@ -1126,6 +1064,7 @@ export default function BigDataMLPage() {
             </div>
           </>
         )}
+        </div>
       </div>
     </main>
   );

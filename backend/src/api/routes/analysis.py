@@ -17,6 +17,7 @@ from src.risk.scoring import RiskScorer
 from src.blockchain import BlockchainFactory
 from src.utils.config import settings
 from src.utils.logger import logger
+from src.utils.time_utils import format_utc_display, format_utc_iso, utc_now
 
 router = APIRouter()
 
@@ -67,6 +68,7 @@ def _risk_assessment_block(analysis) -> Optional[dict]:
             "supervised_risk_probability",
             "supervised_model_available",
             "supervised_probability_reliable",
+            "ml_in_training_set",
             "known_risk_match",
             "known_risk_evidence",
             "behavioral_findings",
@@ -74,6 +76,7 @@ def _risk_assessment_block(analysis) -> Optional[dict]:
             "evidence_quality",
             "data_completeness",
             "graph_features",
+            "hop2_exposure",
             "model_card",
             "score_breakdown",
         ):
@@ -152,6 +155,21 @@ async def run_analysis_task(
                     if hop == 1 and addr != wallet_address.lower()
                 ]
 
+                hop2_exposure = None
+                if settings.RISK_HOP2_SCAN_ENABLED and chain == "ethereum" and transactions:
+                    try:
+                        from src.risk.hop2_scanner import Hop2ExposureScanner
+
+                        hop2_scanner = Hop2ExposureScanner(db)
+                        hop2_exposure = await hop2_scanner.scan_wallet_hop2_exposure(
+                            wallet_address=wallet_address,
+                            chain=chain,
+                            transactions=transactions,
+                            hop1_exclude=connected_addresses,
+                        )
+                    except Exception as hop2_err:
+                        logger.warning(f"Hop-2 exposure scan failed for {wallet_address}: {hop2_err}")
+
                 risk_assessment = risk_scorer.calculate_risk_score(
                     wallet_address=wallet_address,
                     chain=chain,
@@ -159,6 +177,7 @@ async def run_analysis_task(
                     connected_addresses=connected_addresses,
                     hop_map=hop_map,
                     wallet_balance=wallet_info.get("balance"),
+                    hop2_exposure=hop2_exposure,
                 )
                 result["risk_assessment"] = risk_assessment
 
@@ -206,7 +225,7 @@ async def run_analysis_task(
             analysis.confidence_score = attribution.get("confidence_score")
             analysis.hops = attribution.get("hops")
             analysis.transaction_path = attribution.get("path")
-            analysis.deposit_address = attribution.get("deposit_address")
+            analysis.deposit_address = attribution.get("vasp_address") or attribution.get("deposit_address")
             analysis.graph_data = result.get("graph")
             analysis.wallet_balance = wallet_info.get("balance")
             analysis.tx_count = wallet_info.get("tx_count")
@@ -214,7 +233,7 @@ async def run_analysis_task(
             analysis.risk_level = risk.get("risk_level")
             analysis.risk_factors = risk.get("risk_factors")
             analysis.risk_assessment = risk or None
-            analysis.completed_at = datetime.utcnow()
+            analysis.completed_at = utc_now()
             logger.info(f"Analysis {analysis_id} completed: {attribution.get('vasp_name')}")
         elif status in ("no_attribution", "no_vasps"):
             # Legitimate "nothing found" — not an error. The explored
@@ -229,7 +248,7 @@ async def run_analysis_task(
             analysis.risk_factors = risk.get("risk_factors")
             analysis.risk_assessment = risk or None
             analysis.error_message = result.get("message")
-            analysis.completed_at = datetime.utcnow()
+            analysis.completed_at = utc_now()
             logger.info(f"Analysis {analysis_id} completed with no attribution")
         else:
             analysis.status = "failed"
@@ -247,7 +266,7 @@ async def run_analysis_task(
             if failed:
                 failed.status = "failed"
                 failed.error_message = str(e)
-                failed.completed_at = datetime.utcnow()
+                failed.completed_at = utc_now()
                 db.commit()
         except Exception as cleanup_err:
             logger.error(f"Failed to mark analysis {analysis_id} as failed: {cleanup_err}")
@@ -384,19 +403,27 @@ async def get_analysis_result(
                 "chain": analysis.chain,
                 "balance": float(analysis.wallet_balance) if analysis.wallet_balance else 0.0,
                 "tx_count": analysis.tx_count or 0,
-                "first_seen": analysis.first_seen.isoformat() if analysis.first_seen else None,
-                "last_active": analysis.last_active.isoformat() if analysis.last_active else None,
+                "first_seen": format_utc_iso(analysis.first_seen),
+                "last_active": format_utc_iso(analysis.last_active),
+                "first_seen_utc": format_utc_display(analysis.first_seen),
+                "last_active_utc": format_utc_display(analysis.last_active),
             },
             "graph": graph,
             "attribution": {
                 "vasp_name": analysis.vasp_name,
                 "vasp_type": analysis.vasp_type,
+                "vasp_address": analysis.deposit_address,
                 "confidence_score": float(analysis.confidence_score) if analysis.confidence_score else 0.0,
-                "confidence_level": "high" if (analysis.confidence_score or 0) >= 75 else "medium",
+                "confidence_level": (
+                    "very_high" if (analysis.confidence_score or 0) >= 90
+                    else "high" if (analysis.confidence_score or 0) >= 75
+                    else "medium" if (analysis.confidence_score or 0) >= 60
+                    else "low"
+                ),
                 "hops": analysis.hops or 0,
                 "direction": (graph or {}).get("attribution_direction") or "outgoing",
                 "path": analysis.transaction_path or [analysis.wallet_address],
-                "deposit_address": analysis.deposit_address,
+                "deposit_address": analysis.deposit_address,  # Deprecated alias for vasp_address
                 "total_value_traced": float((graph or {}).get("total_value_traced") or 0.0),
             } if analysis.vasp_name else None,
             "risk_assessment": _risk_assessment_block(analysis),
@@ -408,7 +435,9 @@ async def get_analysis_result(
             "confidence_factors": {},
             "alternative_matches": [],
             "analysis_time": (analysis.completed_at - analysis.created_at).total_seconds() if analysis.completed_at else 0.0,
-            "timestamp": analysis.created_at.isoformat(),
+            "timestamp": format_utc_iso(analysis.created_at),
+            "timestamp_utc": format_utc_display(analysis.created_at),
+            "completed_at": format_utc_iso(analysis.completed_at),
         }
 
     except HTTPException:
@@ -494,8 +523,10 @@ async def get_wallet_info(
             "chain": wallet_info.chain,
             "balance": round(wallet_info.balance, 8),
             "tx_count": wallet_info.tx_count,
-            "first_seen": wallet_info.first_seen.isoformat() if wallet_info.first_seen else None,
-            "last_active": wallet_info.last_active.isoformat() if wallet_info.last_active else None
+            "first_seen": format_utc_iso(wallet_info.first_seen),
+            "last_active": format_utc_iso(wallet_info.last_active),
+            "first_seen_utc": format_utc_display(wallet_info.first_seen),
+            "last_active_utc": format_utc_display(wallet_info.last_active),
         }
 
     except HTTPException:

@@ -8,7 +8,8 @@ endpoints always report exact model provenance and metrics.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
+from src.utils.time_utils import utc_iso_now, utc_now
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -41,7 +42,7 @@ class ModelRegistry:
         return {"models": {}, "updated_at": None}
 
     def _save_manifest(self, manifest: Dict[str, Any]) -> None:
-        manifest["updated_at"] = datetime.utcnow().isoformat() + "Z"
+        manifest["updated_at"] = utc_iso_now()
         text = json.dumps(manifest, indent=2, default=str)
         self.manifest_path.write_text(text, encoding="utf-8")
         try:
@@ -60,7 +61,7 @@ class ModelRegistry:
         version: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Save a fitted Spark MLlib `PipelineModel` and register its metadata."""
-        ver = version or datetime.utcnow().strftime("v%Y%m%d_%H%M%S")
+        ver = version or utc_now().strftime("v%Y%m%d_%H%M%S")
         model_path = self.root / model_type / ver / "spark_pipeline"
         model_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -74,7 +75,7 @@ class ModelRegistry:
             "feature_columns": list(feature_columns),
             "metrics": metrics or {},
             "extra_metadata": extra_metadata or {},
-            "registered_at": datetime.utcnow().isoformat() + "Z",
+            "registered_at": utc_iso_now(),
         }
 
         meta_file = model_path.parent / "metadata.json"

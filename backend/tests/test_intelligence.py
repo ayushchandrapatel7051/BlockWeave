@@ -1,7 +1,7 @@
 """Unit tests for the sanctioned-address intelligence lookup."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -25,7 +25,7 @@ def _add(db, address, chain, **kwargs):
 
 
 def test_exact_match_returns_all_fields(db_session):
-    listed = datetime(2022, 4, 5, 0, 0, 0)
+    listed = datetime(2022, 4, 5, 0, 0, 0, tzinfo=timezone.utc)
     _add(
         db_session,
         "0xABC123",

@@ -156,31 +156,44 @@ def _calculate_time_recency(self, last_verified: Optional[datetime]) -> float:
         return max(0.85, 0.92 - ((years - 1) * 0.01))
 ```
 
-#### 5. Address Type Bonus
+#### 5. Address Type Bonus (Direction-Aware)
 
-**Weight:** +0 to +5%
+**Weight:** +0 to +5 percentage points (0–100 scale)
 
-Bonus based on the type of VASP address:
+Bonus based on the type of VASP address and whether the traced flow is outgoing (user → VASP) or incoming (VASP → user funding/withdrawal):
 
-| Address Type | Bonus | Description |
-|--------------|-------|-------------|
-| Deposit address | +5% | Known deposit address |
-| Hot wallet | +4% | Exchange hot wallet |
-| Cold wallet | +2.5% | Exchange cold storage |
-| Unknown | +0% | Unknown type |
+| Address Type | Outgoing / Direct | Incoming (Funding Source) | Description |
+|--------------|-------------------|---------------------------|-------------|
+| Deposit address | +5.0% | +0.0% | Deposit addresses receive inbound funds, not issue withdrawals |
+| Hot wallet | +4.0% | +4.0% | Active exchange operational / withdrawal wallet |
+| Cold wallet | +2.5% | +0.0% | Cold storage does not issue retail user withdrawals |
+| Unknown | +0.0% | +0.0% | Unknown type |
 
 **Code:**
 ```python
-def _calculate_address_type_bonus(self, address_type: str) -> float:
-    type_bonuses = {
-        "deposit": 0.1,       # +10% before scaling to +5%
-        "hot_wallet": 0.08,   # +8% before scaling to +4%
-        "cold_wallet": 0.05,  # +5% before scaling to +2.5%
-        "unknown": 0.0
-    }
-    return type_bonuses.get(address_type, 0.0)
+def _calculate_address_type_bonus(
+    self,
+    address_type: str,
+    direction: str = "outgoing",
+) -> float:
+    if direction == "incoming":
+        incoming_bonuses = {
+            "hot_wallet": 4.0,
+            "cold_wallet": 0.0,
+            "deposit": 0.0,
+            "unknown": 0.0,
+        }
+        return incoming_bonuses.get(address_type, 0.0)
 
-# Applied as: confidence = min(100.0, confidence + address_type_bonus * 5)
+    outgoing_bonuses = {
+        "deposit": 5.0,       # Known deposit address (+5%)
+        "hot_wallet": 4.0,    # Exchange hot wallet (+4%)
+        "cold_wallet": 2.5,   # Exchange cold storage (+2.5%)
+        "unknown": 0.0,
+    }
+    return outgoing_bonuses.get(address_type, 0.0)
+
+# Applied as: confidence = min(100.0, confidence + address_type_bonus)
 ```
 
 #### 6. Wallet Age Factor (Optional)
@@ -219,6 +232,7 @@ def _calculate_wallet_age_factor(self, age_days: int) -> float:
 ```python
 # Inputs
 hops = 2
+direction = "outgoing"
 cluster_confidence = 95.0  # Verified Binance cluster
 transaction_amount = 2.5   # BTC
 last_verified = 15 days ago
@@ -231,15 +245,15 @@ cluster_quality = 0.95            # 95% cluster confidence
 amount_factor = 0.98              # 1-10 BTC range
 time_factor = 1.0                 # < 30 days
 age_factor = 0.99                 # 180+ days
-address_type_bonus = 0.1          # Deposit address
+address_type_bonus = 5.0          # Outgoing deposit address (+5.0%)
 
 # Formula
 confidence = 75.0 × 0.95 × 0.98 × 1.0 × 0.99
-confidence = 69.18
+confidence = 69.13
 
 # Add address type bonus
-confidence = 69.18 + (0.1 × 5)
-confidence = 69.68%
+confidence = 69.13 + 5.0
+confidence = 74.13%
 
 # Result
 Level: "MEDIUM" (60-74% range)
@@ -273,7 +287,8 @@ can never override it.
 
 ```python
 # Layer 1 — deterministic intelligence (authoritative)
-deterministic_score = min(100, sum(rule_factors + sanctions_factor))
+raw_deterministic_score = sum(rule_factors + sanctions_factor)
+deterministic_score = min(100, raw_deterministic_score)  # capped to [0, 100] before ML blend; raw_factor_sum/clipped retained for display
 
 # Layer 2 — behavioral signal (bounded, adaptive)
 #   signal ∈ [0, 1]   strength of the confident behavioral finding
@@ -309,41 +324,61 @@ Direct match or connection to sanctioned entities:
 | Sanction Type | Score | Severity |
 |---------------|-------|----------|
 | Terrorism | +95 | Critical |
-| OFAC (US Treasury) | +90 | Critical |
-| Ransomware | +90 | Critical |
+| OFAC (US Treasury) | +95 | Critical |
+| Exploit / Hack | +95 | Critical |
+| Drainer / Ransomware | +90 | Critical |
 | UN Sanctions | +85 | Critical |
-| Darknet marketplace | +85 | Critical |
+| Darknet marketplace / Mixer | +85 | Critical |
 | EU Sanctions | +80 | Critical |
 | Fraud | +70 | High |
-| Generic sanction | +80 | Critical |
+| Default / Generic sanction | +85 | Critical |
 
-**1-hop from sanctioned:** Score reduced by 20 points
+**1-hop exposure to sanctioned/high-risk addresses:** `+40` base + `+5` per additional flagged counterparty (capped at `+55`).
 
 **Code:**
 ```python
 severity_map = {
+    "OFAC": 95,
     "terrorism": 95,
-    "OFAC": 90,
+    "exploit": 95,
+    "hack": 95,
+    "drainer": 90,
     "ransomware": 90,
-    "UN": 85,
     "darknet": 85,
+    "mixer": 85,
+    "UN": 85,
     "EU": 80,
-    "fraud": 70
+    "fraud": 70,
 }
 
-score = severity_map.get(sanctioned.sanction_type, 80)
+score = severity_map.get(sanctioned.sanction_type, 85)
 ```
 
-#### 2. Mixer/Tumbler Usage
+#### 2. Mixer/Tumbler Usage (1-Hop Direct & Bounded 2-Hop Exposure)
 
-**Maximum Score:** 30
+**1-Hop Direct Mixer Contract Usage (`mixer_usage`):** `+40` base + `+5` per mixer transaction, capped at `+65` (e.g. direct deposits/interactions with Tornado Cash ETH/ERC-20 pools, Router, Proxy, or Railgun).
 
-Usage of privacy-enhancing services:
+**Bounded 2-Hop Exposure Scan (`src/risk/hop2_scanner.py`):** Because `TransactionTracer` stops early once the nearest VASP is found at hop 1, a separate bounded risk scanner expands only the top-`N` outgoing counterparties by native ETH value (default `RISK_HOP2_TOP_N = 25`, `RISK_HOP2_TX_LIMIT = 550`), parallelized across all configured Etherscan V2 keys via `KeyRateLimiter` and cached in Redis (24h for counterparty scans, 7d for `eth_getCode` contract checks). To avoid false-positive taint through shared infrastructure, the scanner skips:
+- Verified VASP addresses (`vasp_clusters.verified = true`)
+- Deployed smart contracts (`eth_getCode != "0x"`)
+- High-fan-out hubs exceeding `RISK_HOP2_MAX_FANOUT` unique counterparties in fetched transactions (default `500`)
+- Non-mixing auxiliary / governance / token contracts (e.g. `Tornado Cash: TORN Token`, `Tornado Cash: Governance`, `Relayer Registry`, `Donate`, `Multi-Sig`, `L1 Helper`) — only actual mixing contracts (`Tornado Cash: Router`, `Proxy`, `Old Proxy`, ETH/ERC-20 pool instances, and Railgun privacy contracts) trigger `mixer_exposure_2hop`.
 
-| Mixer Usage | Score | Severity |
-|-------------|-------|----------|
-| 1-2 mixer transactions | +15 | Medium |
-| 3-5 mixer transactions | +18-24 | Medium-High |
+| 2-Hop Exposure Factor | Base | Increment | Cap | Severity |
+|-----------------------|------|-----------|-----|----------|
+| **Mixer exposure (2-hop) — not evidence of involvement** (`mixer_exposure_2hop`) | +20 | +3 per additional dispersal address | +30 | Medium / High (≥25) |
+| **Sanctioned exposure (2-hop) — not evidence of involvement** (`sanctioned_exposure_2hop`) | +15 | +3 per additional unique hop-2 sanctioned address | +25 | Medium |
+
+> **Low-tier cap rule:** Because 2-hop exposure is circumstantial and **not evidence of involvement**, hop-2 factors alone cannot raise a wallet above the `"low"` risk tier (`score < 40`, capped at `39` whenever the wallet's pre-hop-2 deterministic + ML score is below `40` and no direct sanctions match exists).
+
+> **Evaluation & Limitations (Honest Scope):**
+> - The low-tier cap above was designed **after** inspecting the `173` `label=0` control wallets in `backend/data/risk_training_dataset_eth_v4.json` (reproducible via `backend/scripts/eval/eval_hop2_fp.py`). Accordingly, the resulting `0/173` tier-change figure is an **in-sample** measurement, not out-of-sample validation.
+> - Positive examples in the current dataset are directly sanctioned addresses, which already receive the `80`-point sanctions floor so the low-tier cap never applies to them. Hop-2's detection benefit on **unsanctioned-but-illicit** wallets is therefore currently unmeasured.
+> - **Summary:** Hop-2 false-positive impact is bounded by the cap; detection value is not yet evaluated.
+
+> **Scope note:** The hop-2 scan ranks outgoing counterparties by native ETH value only, so pure ERC-20 token dispersals are not covered by this scan.
+
+Legacy keyword fallback (non-Ethereum): `+15` base + `+3` per tx, capped at `+30`.
 | 6+ mixer transactions | +27-30 | High |
 
 **Formula:**
@@ -453,6 +488,57 @@ Connected to sanctioned or flagged addresses:
 flagged_count = number_of_sanctioned_connected_addresses
 score = min(30, 10 + (flagged_count × 5))
 ```
+
+#### 7. Gas-Seeding Fan-Out & High-Value Dispersal (Ethereum)
+
+**Maximum Score:** 25 (`gas_seeding_fanout`: +15, `high_value_dispersal`: +25; mutually exclusive)
+
+Evaluated in `RiskScorer._check_high_value_dispersal()` on Ethereum (`chain == "ethereum"`) over outgoing native ETH transfers (`from_address == wallet`, `value > 0`) after spam/dust noise filtering (`filter_noise_transactions`). Detects peel-chain distribution, mule-wallet gas seeding, and large multi-recipient ETH dispersal bursts while avoiding single-recipient whale transfers.
+
+**Round-amount gas-seeding recipient definition:**
+An outgoing transfer qualifies as a round gas-seeding payout if:
+- `0.05 <= value <= 2.0` ETH,
+- `abs(value * 10 - round(value * 10)) <= 1e-4` (exact tenth-of-an-ETH increments, e.g. `0.1`, `0.2`, …, `2.0` ETH), and
+- `to_address` is non-empty and distinct from the wallet itself (deduplicated into `seed_recipients`).
+
+| Factor Type | Condition | Score | Severity | Precedence |
+|-------------|-----------|-------|----------|------------|
+| `high_value_dispersal` | Rolling 24h outflow `>= 500.0 ETH` across `>= 5` distinct recipients, **or** single outflow `>= 100.0 ETH` with `>= 4` distinct `seed_recipients` | +25 | High | Checked first |
+| `gas_seeding_fanout` | `high_value_dispersal` did not fire **and** `len(seed_recipients) >= 6` distinct addresses | +15 | Medium | Fallback |
+| Otherwise | — | +0 | Normal | — |
+
+**Code (`backend/src/risk/scoring.py`):**
+```python
+seed_recipients = {
+    tx.to_address.lower()
+    for tx in out_txs
+    if 0.05 <= float(tx.value) <= 2.0
+    and abs(float(tx.value) * 10 - round(float(tx.value) * 10)) <= 1e-4
+    and tx.to_address and tx.to_address.lower() != w
+}
+
+if (max_24h_vol >= 500.0 and max_24h_recipients >= 5) or (
+    max_out >= 100.0 and len(seed_recipients) >= 4
+):
+    return {"type": "high_value_dispersal", "score": 25, "severity": "high", ...}
+
+if len(seed_recipients) >= 6:
+    return {
+        "type": "gas_seeding_fanout",
+        "score": 15,
+        "severity": "medium",
+        "description": (
+            f"Repeated round-amount ETH fan-out to {len(seed_recipients)} distinct addresses "
+            "(consistent with mule-wallet gas seeding or peel-chain distribution)"
+        ),
+        "details": {
+            "round_payout_recipients": len(seed_recipients),
+            "total_outflow_eth": round(total_out, 4),
+        },
+    }
+```
+
+> **False-positive note:** Benign operational wallets (payroll, grants, multi-wallet self-funding, or retail users sending round `0.1–2.0 ETH` transfers to 6+ addresses) can trigger `gas_seeding_fanout` (`+15`). On its own this remains well within the `low` tier (`0–39`), and combined with the bounded 2-hop exposure cap cannot elevate a non-sanctioned wallet out of `low` without additional direct evidence.
 
 ## Behavioral Machine-Learning Risk Model
 
@@ -886,7 +972,7 @@ report still accounts for what was lost to rate limiting.
 
 ```python
 # Risk Factors Detected:
-1. Connected to 1 sanctioned address (OFAC):       +90
+1. Direct match to sanctioned address (OFAC):       +95
 2. Used mixer service twice:                       +21
 3. High transaction frequency (avg 8 min):         +20
 4. 1 flagged connection:                           +15

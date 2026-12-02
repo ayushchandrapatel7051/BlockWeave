@@ -9,6 +9,7 @@ import aiohttp
 from src.blockchain.base import BlockchainAPI, BlockchainAPIError, Transaction, WalletInfo
 from src.utils.config import settings
 from src.utils.logger import logger
+from src.utils.time_utils import utc_from_timestamp
 
 
 class EthereumAPI(BlockchainAPI):
@@ -22,12 +23,17 @@ class EthereumAPI(BlockchainAPI):
     RATE_LIMIT_RETRIES = 4
     RATE_LIMIT_BACKOFF_SECONDS = 0.5
 
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        session: Optional[aiohttp.ClientSession] = None,
+    ):
         super().__init__(api_key or settings.ETHERSCAN_API_KEY)
         # Etherscan API V2 (V1 is deprecated and returns errors)
         self.base_url = "https://api.etherscan.io/v2/api"
         self.chain_id = 1  # Ethereum mainnet
         self.chain_name = "ethereum"
+        self._shared_session: Optional[aiohttp.ClientSession] = session
 
     def _params(self, params: dict) -> dict:
         """Add V2 required chainid and apikey to request params."""
@@ -65,8 +71,10 @@ class EthereumAPI(BlockchainAPI):
         for attempt in range(self.RATE_LIMIT_RETRIES):
             try:
                 timeout = aiohttp.ClientTimeout(total=self.REQUEST_TIMEOUT_SECONDS)
-                async with aiohttp.ClientSession(timeout=timeout) as session:
-                    async with session.get(url, params=self._params(params)) as response:
+                if self._shared_session is not None and not self._shared_session.closed:
+                    async with self._shared_session.get(
+                        url, params=self._params(params), timeout=timeout
+                    ) as response:
                         if response.status != 200:
                             body = await response.text()
                             raise BlockchainAPIError(
@@ -76,6 +84,18 @@ class EthereumAPI(BlockchainAPI):
                                 http_status=response.status,
                             )
                         data = await response.json(content_type=None)
+                else:
+                    async with aiohttp.ClientSession(timeout=timeout) as session:
+                        async with session.get(url, params=self._params(params)) as response:
+                            if response.status != 200:
+                                body = await response.text()
+                                raise BlockchainAPIError(
+                                    provider="Etherscan",
+                                    action=action,
+                                    message=f"HTTP {response.status}: {body[:200]}",
+                                    http_status=response.status,
+                                )
+                            data = await response.json(content_type=None)
             except BlockchainAPIError:
                 raise
             except aiohttp.ClientError as e:
@@ -94,7 +114,8 @@ class EthereumAPI(BlockchainAPI):
                     provider="Etherscan", action=action,
                     message=f"rate limit exceeded: {data.get('result') or data.get('message')}",
                 )
-                await asyncio.sleep(wait)
+                if attempt + 1 < self.RATE_LIMIT_RETRIES:
+                    await asyncio.sleep(wait)
                 continue
 
             # JSON-RPC (proxy module) responses carry no 'status' field —
@@ -215,6 +236,32 @@ class EthereumAPI(BlockchainAPI):
             detail=data.get('result'),
         )
 
+    async def get_code(self, address: str) -> str:
+        """Return bytecode at ``address`` via Etherscan proxy ``eth_getCode``."""
+        if not self.validate_address(address):
+            raise ValueError(f"Invalid Ethereum address: {address}")
+
+        data = await self._request({
+            "module": "proxy",
+            "action": "eth_getCode",
+            "address": address,
+            "tag": "latest",
+        })
+        result = data.get("result")
+        if not isinstance(result, str):
+            raise BlockchainAPIError(
+                provider="Etherscan",
+                action="eth_getCode",
+                message=f"unexpected eth_getCode result for {address}: {result!r}",
+            )
+        return result.strip()
+
+    async def is_contract(self, address: str) -> bool:
+        """Return True if ``address`` holds deployed contract bytecode (``eth_getCode != '0x'``)."""
+        code = await self.get_code(address)
+        low = code.lower()
+        return bool(low and low not in ("0x", "0x0"))
+
     async def get_transactions(
         self,
         address: str,
@@ -269,7 +316,7 @@ class EthereumAPI(BlockchainAPI):
                 from_address=from_address,
                 to_address=to_address,
                 value=value_eth,
-                timestamp=datetime.fromtimestamp(int(tx_data['timeStamp'])),
+                timestamp=utc_from_timestamp(int(tx_data['timeStamp'])),
                 block_number=int(tx_data['blockNumber']),
                 fee=fee_eth,
                 confirmations=int(tx_data.get('confirmations', '0')),
@@ -314,7 +361,7 @@ class EthereumAPI(BlockchainAPI):
             from_address = tx_data.get('from') or 'unknown'
             to_address = tx_data.get('to') or tx_data.get('contractAddress') or 'contract_creation'
             ts_raw = tx_data.get('timeStamp')
-            ts = datetime.fromtimestamp(int(ts_raw)) if ts_raw else None
+            ts = utc_from_timestamp(int(ts_raw)) if ts_raw else None
             transactions.append(Transaction(
                 tx_hash=tx_data.get('hash', ''),
                 from_address=from_address,
@@ -430,7 +477,7 @@ class EthereumAPI(BlockchainAPI):
                 from_address=from_address,
                 to_address=to_address,
                 value=value,
-                timestamp=datetime.fromtimestamp(int(tx_data['timeStamp'])),
+                timestamp=utc_from_timestamp(int(tx_data['timeStamp'])),
                 block_number=int(tx_data['blockNumber']),
                 fee=0.0,  # ERC-20 transfers don't have separate fees
                 confirmations=int(tx_data.get('confirmations', '0')),

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from src.models import SanctionedAddress
 from src.utils.logger import logger
+from src.utils.time_utils import utc_now
 
 
 class SanctionsManager:
@@ -67,7 +68,7 @@ class SanctionsManager:
                 sanction_type=sanction_type,
                 description=description,
                 source=source,
-                listed_date=listed_date or datetime.utcnow()
+                listed_date=listed_date or utc_now()
             )
 
             self.db.add(sanctioned)

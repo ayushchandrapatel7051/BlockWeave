@@ -41,6 +41,7 @@ import numpy as np
 
 from src.blockchain.base import Transaction
 from src.utils.config import settings
+from src.utils.time_utils import ensure_utc
 
 # ---------------------------------------------------------------------------
 # Canonical model feature order.
@@ -471,7 +472,7 @@ class FeatureExtractor:
 
         # --- timestamps -----------------------------------------------------
         timestamps = sorted(
-            tx.timestamp for tx in txs if isinstance(tx.timestamp, datetime)
+            ensure_utc(tx.timestamp) for tx in txs if isinstance(tx.timestamp, datetime)
         )
         n_ts = len(timestamps)
 

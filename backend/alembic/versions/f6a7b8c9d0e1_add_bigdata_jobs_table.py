@@ -33,9 +33,10 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(), nullable=True),
         sa.Column("started_at", sa.DateTime(), nullable=True),
         sa.Column("completed_at", sa.DateTime(), nullable=True),
+        if_not_exists=True,
     )
-    op.create_index("ix_bigdata_jobs_job_type", "bigdata_jobs", ["job_type"])
-    op.create_index("ix_bigdata_jobs_status", "bigdata_jobs", ["status"])
+    op.create_index("ix_bigdata_jobs_job_type", "bigdata_jobs", ["job_type"], if_not_exists=True)
+    op.create_index("ix_bigdata_jobs_status", "bigdata_jobs", ["status"], if_not_exists=True)
 
 
 def downgrade() -> None:

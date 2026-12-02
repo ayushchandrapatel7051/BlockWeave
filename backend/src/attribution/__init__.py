@@ -13,6 +13,7 @@ from src.blockchain.base import WalletInfo
 from src.graph.store import get_graph_store
 from src.utils.logger import logger
 from src.utils.config import settings
+from src.utils.time_utils import ensure_utc, format_utc_display, format_utc_iso, utc_now
 
 
 class AttributionService:
@@ -49,7 +50,7 @@ class AttributionService:
         Returns:
             Complete analysis results
         """
-        start_time = datetime.utcnow()
+        start_time = utc_now()
 
         # Auto-detect chain if not provided
         if not chain:
@@ -101,7 +102,7 @@ class AttributionService:
                     chain=chain,
                     wallet_info=wallet_info,
                     attribution=attribution,
-                    analysis_time=(datetime.utcnow() - start_time).total_seconds(),
+                    analysis_time=(utc_now() - start_time).total_seconds(),
                     graph=graph,
                 )
 
@@ -141,7 +142,7 @@ class AttributionService:
                     "chain": chain,
                     "wallet_info": self._format_wallet_info(wallet_info),
                     "graph": graph,
-                    "analysis_time": (datetime.utcnow() - start_time).total_seconds(),
+                    "analysis_time": (utc_now() - start_time).total_seconds(),
                     "_trace_context": {
                         "root_transactions": tracer.root_transactions,
                         "hop_map": tracer.get_hop_map(),
@@ -213,7 +214,7 @@ class AttributionService:
                     "chain": chain,
                     "wallet_info": self._format_wallet_info(wallet_info),
                     "graph": graph,
-                    "analysis_time": (datetime.utcnow() - start_time).total_seconds(),
+                    "analysis_time": (utc_now() - start_time).total_seconds(),
                     "_trace_context": {
                         "root_transactions": tracer.root_transactions,
                         "hop_map": tracer.get_hop_map(),
@@ -255,7 +256,7 @@ class AttributionService:
                     chain=chain,
                     wallet_info=wallet_info,
                     attribution=best_attribution,
-                    analysis_time=(datetime.utcnow() - start_time).total_seconds(),
+                    analysis_time=(utc_now() - start_time).total_seconds(),
                     graph=graph,
                     alternative_matches=[
                         {
@@ -287,7 +288,7 @@ class AttributionService:
                     "chain": chain,
                     "wallet_info": self._format_wallet_info(wallet_info),
                     "graph": graph,
-                    "analysis_time": (datetime.utcnow() - start_time).total_seconds(),
+                    "analysis_time": (utc_now() - start_time).total_seconds(),
                     "_trace_context": {
                         "root_transactions": tracer.root_transactions,
                         "hop_map": tracer.get_hop_map(),
@@ -411,6 +412,7 @@ class AttributionService:
                 "tx_hash": edge["tx_hash"],
                 "value": edge["value"],
                 "timestamp": edge["timestamp"],
+                "timestamp_utc": edge.get("timestamp_utc"),
                 "block_number": edge["block_number"],
                 "fee": edge["fee"],
                 "status": edge["status"],
@@ -465,6 +467,9 @@ class AttributionService:
     ) -> Dict[str, Any]:
         """Build formatted result dictionary."""
 
+        vasp_addr = attribution.path.destination_address if attribution.path else wallet_address
+        direction = attribution.path.direction if attribution.path else "outgoing"
+
         result = {
             "status": "success",
             "wallet_address": wallet_address,
@@ -473,12 +478,13 @@ class AttributionService:
             "attribution": {
                 "vasp_name": attribution.vasp_match.vasp_name if attribution.vasp_match else None,
                 "vasp_type": attribution.vasp_match.vasp_type if attribution.vasp_match else None,
+                "vasp_address": vasp_addr,
                 "confidence_score": round(attribution.confidence_score, 2),
                 "confidence_level": attribution.confidence_level,
                 "hops": attribution.path.hops if attribution.path else 0,
-                "direction": attribution.path.direction if attribution.path else "outgoing",
+                "direction": direction,
                 "path": attribution.path.path if attribution.path else [wallet_address],
-                "deposit_address": attribution.path.destination_address if attribution.path else wallet_address,
+                "deposit_address": vasp_addr,  # Deprecated alias for vasp_address
                 "total_value_traced": round(attribution.path.total_value, 8) if attribution.path else 0.0,
             },
             "graph": graph or {
@@ -498,7 +504,8 @@ class AttributionService:
             },
             "confidence_factors": attribution.factors,
             "analysis_time": round(analysis_time, 2),
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": format_utc_iso(utc_now()),
+            "timestamp_utc": format_utc_display(utc_now()),
         }
 
         if alternative_matches:
@@ -513,8 +520,10 @@ class AttributionService:
             "chain": wallet_info.chain,
             "balance": round(wallet_info.balance, 8),
             "tx_count": wallet_info.tx_count,
-            "first_seen": wallet_info.first_seen.isoformat() if wallet_info.first_seen else None,
-            "last_active": wallet_info.last_active.isoformat() if wallet_info.last_active else None
+            "first_seen": format_utc_iso(wallet_info.first_seen),
+            "last_active": format_utc_iso(wallet_info.last_active),
+            "first_seen_utc": format_utc_display(wallet_info.first_seen),
+            "last_active_utc": format_utc_display(wallet_info.last_active),
         }
 
     def enrich_with_spark_ml(
@@ -591,7 +600,7 @@ class AttributionService:
     def _calculate_wallet_age(self, wallet_info: WalletInfo) -> Optional[int]:
         """Calculate wallet age in days."""
         if wallet_info.first_seen:
-            return (datetime.utcnow() - wallet_info.first_seen).days
+            return (utc_now() - ensure_utc(wallet_info.first_seen)).days
         return None
 
     async def batch_analyze(

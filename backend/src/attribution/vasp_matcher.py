@@ -5,9 +5,12 @@ Matches wallet addresses against known VASP cluster database.
 from typing import List, Optional, Set, Dict, Any
 from dataclasses import dataclass
 from datetime import datetime
+from sqlalchemy import func
 from sqlalchemy.orm import Session
+from src.utils.provider_names import canonical_provider_name, provider_names
 from src.models import VASPCluster
 from src.utils.logger import logger
+from src.utils.time_utils import utc_now
 
 
 @dataclass
@@ -68,7 +71,7 @@ class VASPMatcher:
 
             if cluster:
                 match = VASPMatch(
-                    vasp_name=cluster.vasp_name,
+                    vasp_name=canonical_provider_name(cluster.vasp_name),
                     vasp_type=cluster.vasp_type or "exchange",
                     matched_address=cluster.address,
                     address_type=cluster.address_type or "unknown",
@@ -126,7 +129,7 @@ class VASPMatcher:
             # Create matches
             for cluster in clusters:
                 match = VASPMatch(
-                    vasp_name=cluster.vasp_name,
+                    vasp_name=canonical_provider_name(cluster.vasp_name),
                     vasp_type=cluster.vasp_type or "exchange",
                     matched_address=cluster.address,
                     address_type=cluster.address_type or "unknown",
@@ -167,7 +170,7 @@ class VASPMatcher:
             query = self.db.query(VASPCluster).filter(VASPCluster.chain == chain)
 
             if vasp_name:
-                query = query.filter(VASPCluster.vasp_name == vasp_name)
+                query = query.filter(func.lower(VASPCluster.vasp_name).in_(name.lower() for name in provider_names(vasp_name)))
 
             clusters = query.all()
             addresses = {cluster.address for cluster in clusters}
@@ -280,7 +283,7 @@ class VASPMatcher:
                 confidence=confidence,
                 source=source,
                 verified=verified,
-                last_verified=datetime.utcnow() if verified else None
+                last_verified=utc_now() if verified else None
             )
 
             self.db.add(cluster)
@@ -322,7 +325,7 @@ class VASPMatcher:
                 return False
 
             cluster.verified = verified
-            cluster.last_verified = datetime.utcnow()
+            cluster.last_verified = utc_now()
             self.db.commit()
 
             logger.info(f"Updated verification for {address}: {verified}")

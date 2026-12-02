@@ -1,4 +1,6 @@
-version: '3.8'
+x-spark-build: &spark-build
+  context: ./backend
+  target: spark
 
 services:
   postgres:
@@ -39,6 +41,7 @@ services:
 
   hadoop-namenode:
     image: apache/hadoop:3.3.6
+    platform: linux/amd64
     hostname: hadoop-namenode
     command: ["hdfs", "namenode"]
     environment:
@@ -59,7 +62,7 @@ services:
     volumes:
       - hadoop_namenode_data:/tmp/hadoop-hadoop/dfs/name
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:9870/webhdfs/v1/?op=LISTSTATUS || exit 1"]
+      test: ["CMD", "hdfs", "dfsadmin", "-safemode", "get"]
       interval: 15s
       timeout: 10s
       retries: 10
@@ -68,6 +71,7 @@ services:
 
   hadoop-datanode:
     image: apache/hadoop:3.3.6
+    platform: linux/amd64
     hostname: hadoop-datanode
     command: ["hdfs", "datanode"]
     environment:
@@ -86,11 +90,12 @@ services:
     restart: unless-stopped
 
   spark-master:
-    image: apache/spark:3.5.3
+    build: *spark-build
     hostname: spark-master
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master", "--host", "spark-master", "--port", "7077", "--webui-port", "8080"]
     environment:
       SPARK_NO_DAEMONIZE: "true"
+      SPARK_CONF_DIR: /etc/spark
       SPARK_MASTER_HOST: spark-master
       SPARK_MASTER_PORT: "7077"
       SPARK_MASTER_WEBUI_PORT: "8080"
@@ -98,24 +103,25 @@ services:
       - "7077:7077"
       - "8080:8080"
     volumes:
-      - ./infra/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ./infra/spark/spark-defaults.conf:/etc/spark/spark-defaults.conf:ro
       - ./data:/data
     depends_on:
       - hadoop-namenode
     restart: unless-stopped
 
   spark-worker:
-    image: apache/spark:3.5.3
+    build: *spark-build
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077", "--webui-port", "8081"]
     environment:
       SPARK_NO_DAEMONIZE: "true"
+      SPARK_CONF_DIR: /etc/spark
       SPARK_WORKER_CORES: "2"
       SPARK_WORKER_MEMORY: "2g"
     # Use a port range (or omit host binding) so `docker compose up --scale spark-worker=3` works cleanly.
     ports:
       - "8081-8089:8081"
     volumes:
-      - ./infra/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ./infra/spark/spark-defaults.conf:/etc/spark/spark-defaults.conf:ro
       - ./data:/data
     depends_on:
       - spark-master
@@ -124,10 +130,10 @@ services:
 
   backend:
     build: ./backend
-    # backend/.env is the authoritative source of config for the backend,
-    # including API keys. It is loaded via env_file.
+    # Optional for the bundled registry and sample data. Add it for live API keys.
     env_file:
-      - ./backend/.env
+      - path: ./backend/.env
+        required: false
     environment:
       # Service hostnames override the localhost defaults in backend/.env.
       # NOTE: API keys are intentionally NOT set here — an `environment:`
@@ -143,6 +149,7 @@ services:
       HDFS_USER: hadoop
       SPARK_MASTER_URL: spark://spark-master:7077
       BIGDATA_LOCAL_FALLBACK_DIR: /data/bigdata
+      SPARK_LOCAL_HOSTNAME: backend
     ports:
       - "8000:8000"
     volumes:
@@ -155,6 +162,12 @@ services:
       - redis
       - hadoop-namenode
       - spark-master
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
     restart: unless-stopped
 
   frontend:
@@ -169,7 +182,8 @@ services:
       - /app/node_modules
       - /app/.next
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

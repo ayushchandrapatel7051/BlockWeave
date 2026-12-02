@@ -14,6 +14,7 @@ import re
 import time
 import uuid
 from datetime import datetime, timezone
+from src.utils.time_utils import utc_iso_now, utc_now
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from src.bigdata.hdfs_client import HDFSClient, get_hdfs_client
@@ -282,7 +283,7 @@ class TransactionProcessor:
             else:
                 valid_rows.append(std)
 
-        batch_id = f"{datetime.utcnow().strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
+        batch_id = f"{utc_now().strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
 
         if not valid_rows:
             return {
@@ -365,7 +366,7 @@ class TransactionProcessor:
             new_df.unpersist()
 
         duration = round(time.perf_counter() - started, 4)
-        now_iso = datetime.utcnow().isoformat() + "Z"
+        now_iso = utc_iso_now()
 
         state = self._load_ingestion_state()
         watermarks = state.setdefault("watermarks", {})
@@ -490,7 +491,7 @@ class TransactionProcessor:
         from pyspark.sql.types import DoubleType, LongType, TimestampType
 
         started = time.perf_counter()
-        batch_id = f"{datetime.utcnow().strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
+        batch_id = f"{utc_now().strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
 
         # Normalize column aliases
         alias_map = {
@@ -596,7 +597,7 @@ class TransactionProcessor:
             new_df.unpersist()
 
         duration = round(time.perf_counter() - started, 4)
-        now_iso = datetime.utcnow().isoformat() + "Z"
+        now_iso = utc_iso_now()
         state = self._load_ingestion_state()
         watermarks = state.setdefault("watermarks", {})
         for row in watermark_rows:

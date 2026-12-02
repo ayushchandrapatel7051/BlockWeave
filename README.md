@@ -1,7 +1,7 @@
 # Blockchain Intelligence & VASP Attribution System
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11.x](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/)
 [![Next.js](https://img.shields.io/badge/Next.js-React_18-black)](https://nextjs.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688.svg)](https://fastapi.tiangolo.com/)
 [![Apache Spark 3.5](https://img.shields.io/badge/Apache_Spark-3.5.3-E25A1C.svg)](https://spark.apache.org/)
@@ -32,13 +32,14 @@ This system automates the entire process:
 
 ### Core Capabilities
 - 🔍 **Automated VASP Attribution** - Identify exchanges linked to unknown wallets
-- 🌐 **Multi-Chain Support** - Bitcoin, Ethereum, Tron, BNB Chain, Polygon, and more
+- 🌐 **Chain coverage** - Wallet APIs for Ethereum, Bitcoin, and TRON. The Graph launcher traces Ethereum mainnet.
 - 🕸️ **Interactive Graph Visualization** - Network analysis with 2D/3D views
 - ⚡ **Distributed Transaction Processing** - Hadoop HDFS (Parquet) + Apache Spark incremental ingestion and behavioural feature extraction
+- 🏦 **Provider Knowledge Base** - Source-linked exchange wallet records, network filters, and links into Graph
 - 🤖 **Spark MLlib Wallet Intelligence** - Distributed anomaly detection, supervised wallet classification (Random Forest vs GBT vs Logistic Regression), and K-Means behavioural clustering
 - 📊 **Risk Scoring** - Automated classification combining deterministic threat intelligence, Neo4j graph evidence, and independent ML signals
 - 🔗 **Transaction Tracing** - Multi-hop pathfinding (configurable depth up to 10 hops)
-- 📄 **Investigation Reports** - Automated PDF/JSON report generation
+- 📄 **Investigation Cases** - Analyst notes, pinned transactions, activity history, evidence-based report drafts, and JSON exports
 - 🔐 **Enterprise Security** - Optional JWT authentication (`AUTH_REQUIRED`), role-based access control
 
 ### Technical Highlights
@@ -97,7 +98,7 @@ This system automates the entire process:
 ### Technology Stack
 
 **Backend**
-- **Framework**: FastAPI 0.115 (Python 3.11+)
+- **Framework**: FastAPI 0.115 (Python 3.11.x)
 - **Databases**: PostgreSQL 15, Neo4j 5.15, Redis 7
 - **Big Data & Distributed Compute**: Apache Hadoop HDFS 3.3.6 (WebHDFS + Parquet/Snappy), Apache Spark 3.5.3 (PySpark + Spark SQL)
 - **Machine Learning**: Spark MLlib (`RandomForestClassifier`, `GBTClassifier`, `LogisticRegression`, `KMeans`), `scikit-learn` (behavioral risk ensemble + Isolation Forest baseline), `matplotlib`
@@ -121,94 +122,42 @@ This system automates the entire process:
 
 ---
 
-## 🚀 Quick Start
+## Quick start
 
-### Prerequisites
-
-- **Python** 3.11 or higher
-- **Java** OpenJDK 17 (required for local PySpark 3.5; installed automatically in Docker)
-- **Node.js** 18 or higher
-- **Docker** & Docker Compose (recommended — includes PostgreSQL, Neo4j, Redis, Hadoop HDFS, and Apache Spark)
-- **PostgreSQL** 15+ / **Neo4j** 5.15+ / **Redis** 7+ (if running without Docker)
-
-### Installation
-
-#### Option 1: Using Docker (Recommended)
+Clone the repository and open its root directory.
 
 ```bash
-# Clone the repository
-git clone <repository-url>
+git clone https://github.com/ayushchandrapatel7051/BlockWeave.git
 cd BlockWeave
-
-# Copy environment configuration
-cp backend/.env.example backend/.env
-
-# Edit backend/.env and add your API keys:
-# - ETHERSCAN_API_KEY
-# - BLOCKCYPHER_API_KEY
-# - TRONGRID_API_KEY
-# - POLYGONSCAN_API_KEY
-# - BSCSCAN_API_KEY
-
-# Start all services (including Hadoop NameNode/DataNode & Spark Master/Worker)
-docker compose up -d --build
-
-# Optionally scale Spark workers horizontally
-docker compose up -d --scale spark-worker=3
-
-# Run database migrations
-docker compose exec backend alembic upgrade head
-
-# Access the application
-# Frontend Dashboard:          http://localhost:3000
-# Big Data & ML Dashboard:     http://localhost:3000/bigdata
-# Backend API & Swagger Docs:  http://localhost:8000/docs
-# Neo4j Browser:               http://localhost:7474
-# Hadoop NameNode (WebHDFS):   http://localhost:9870
-# Apache Spark Master Web UI:  http://localhost:8080
 ```
 
-#### Option 2: Manual Setup & Local Big Data / ML Pipeline
+### Docker Compose
 
-See **[SETUP.md](SETUP.md)** and **[docs/BIGDATA_ML_ARCHITECTURE.md](docs/BIGDATA_ML_ARCHITECTURE.md)** for detailed instructions.
-
-**Quick steps:**
+Install Docker Engine or Docker Desktop with Compose v2.24 or newer. Start Docker, then run the full stack from the repository root.
 
 ```bash
-# Backend setup
-cd backend
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env
-# Edit .env with your API keys and database URLs
-
-# Run migrations
-alembic upgrade head
-
-# (Optional) Run the end-to-end Spark ETL, MLlib training, evaluation & benchmark script
-PYTHONPATH=. python scripts/run_bigdata_ml_pipeline.py
-
-# Start backend
-uvicorn src.api.main:app --reload --host 0.0.0.0 --port 8000
-
-# Frontend setup (in new terminal)
-cd frontend
-npm install
-npm run dev
+docker compose up -d --build
+docker compose ps
+docker compose logs backend
 ```
 
-### Getting API Keys
+The backend applies Alembic migrations, loads the bundled provider registry, then starts Uvicorn. The bundled registry and sample views work without blockchain API keys. For live Ethereum traces, copy `backend/.env.example` to `backend/.env`, set `ETHERSCAN_API_KEY`, and recreate the backend with `docker compose up -d backend`.
 
-All API keys are **free tier** and require simple registration:
+### Local development
 
-- **Etherscan**: https://etherscan.io/myapikey
-- **BlockCypher**: https://accounts.blockcypher.com/tokens
-- **TronGrid**: https://www.trongrid.io/dashboard/keys
-- **PolygonScan**: https://polygonscan.com/myapikey
-- **BscScan**: https://bscscan.com/myapikey
+Use Python **3.11.x**, Node.js **22**, and PostgreSQL. Redis and Neo4j provide caching and graph enrichment. Java 17 enables the local Spark pipeline. Follow the [setup guide](SETUP.md) for native services or a mix of Docker databases and local Uvicorn/Next.js. Windows users can use Docker Desktop, WSL2, or the [PowerShell setup](WINDOWS_SETUP.md).
 
-For detailed setup instructions, see **[SETUP.md](SETUP.md)**.
+### Verify the installation
+
+| Check | Expected result |
+| --- | --- |
+| [Dashboard](http://localhost:3000/) | The AXIOM workspace loads |
+| [API health](http://localhost:8000/health) | `status` is `healthy` and PostgreSQL is operational |
+| [Knowledge Base](http://localhost:3000/knowledge) | A fresh seed contains 711 address records across 22 providers, including 691 Ethereum records |
+| [Graph sample](http://localhost:3000/graph?demo=1) | The interactive example opens without a live API key |
+| [Big Data & ML](http://localhost:3000/bigdata) | The sample Spark pipeline is available after Java and the compute services are ready |
+
+The Knowledge Base shows counts from PostgreSQL. Imported labels link to public sources and reserve disclosures. The map uses illustrative provider locations and can switch to provider-linked transfers from a saved wallet trace or case. See the [registry sources and licenses](backend/scripts/data/NOTICE).
 
 ---
 
@@ -309,11 +258,14 @@ BlockWeave/
 - **Cross-chain Support** - Unified analysis across different blockchains
 - **Sanction Checking** - Automatic flagging of blacklisted addresses
 
-### Reports & Export
-- **PDF Reports** - Professional investigation reports with graphs and metrics
-- **JSON Export** - Machine-readable data for further analysis
-- **CSV Export** - Transaction lists and wallet details
-- **Graph Images** - High-resolution visualization exports
+### Investigations and monitoring
+
+- **Cases** store notes, pinned transfers, and status changes. Open the saved graph, export the case JSON, or download an evidence-based report draft.
+- **Graph** can reopen an analysis or case. Share links carry the selected time range and entity.
+- **Watchlist** persists saved wallets and shows the latest linked analysis snapshot.
+- **Provider map** shows jurisdiction rankings, registry wallets, and related cases. The case view filters saved trace activity by date.
+- **Global search** finds stored cases, wallets, and registered providers with Ctrl+K or Cmd+K.
+- **Feeds and sample analytics** identify simulated data in the interface.
 
 ---
 
@@ -336,19 +288,28 @@ Algorithm:
    - Follow transaction chain to known VASP deposit addresses
    - Track path and hop distance
    
-3. Confidence Scoring:
+3. Confidence Scoring (multiplicative base + direction-aware address-type bonus, capped at 100%):
+   confidence = base_hop * (cluster_confidence / 100) * amount_factor * time_recency * wallet_age + address_type_bonus
+
+   Base confidence by hop distance:
    - Hop 0 (direct): 100%
    - Hop 1: 90%
    - Hop 2: 75%
    - Hop 3: 60%
-   - Hop 4+: Decreasing by 10% per hop
-   
-4. Cluster Quality Factor:
-   - Verified VASP: +0%
-   - Community sourced: -10%
-   - Low activity: -15%
-   
-5. Return best match with highest confidence score
+   - Hop 4: 45%
+   - Hop 5: 35% (decreases 5% per additional hop, floor 20%)
+
+   Multipliers:
+   - Cluster quality: cluster_confidence / 100 (e.g. 0.90–0.95 for verified public labels)
+   - Amount significance: 1.0 (≥10 ETH), 0.98 (≥1 ETH), 0.95 (≥0.1 ETH), 0.92 (<0.1 ETH)
+   - Verification recency: 1.0 (≤30d), 0.98 (≤90d), 0.95 (≤180d or unverified), 0.92 (≤365d), min 0.85
+   - Wallet age (when known): 1.0 (≥365d) down to 0.95 (<30d)
+
+   Direction-aware address-type bonus (percentage points on 0–100 scale):
+   - Outgoing / direct match: deposit +5.0%, hot_wallet +4.0%, cold_wallet +2.5%
+   - Incoming (funding source / withdrawal): hot_wallet +4.0%, cold_wallet +0.0%, deposit +0.0%
+
+4. Return best match with highest confidence score (preferring fewer hops on ties)
 ```
 
 ### 2. Risk Scoring System
@@ -357,15 +318,16 @@ Multi-factor risk assessment (0-100 scale):
 
 | Factor | Score |
 |--------|-------|
-| Direct match to sanctioned address | +90 |
-| 1-hop from sanctioned address | +70 |
-| Darknet marketplace association | +80 |
-| Known ransomware wallet | +90 |
-| Mixer/tumbler usage detected | +40 |
-| High-frequency trading pattern | +20 |
-| Cross-chain bridge activity | +15 |
-| Privacy coin conversion | +25 |
-| Obfuscation tactics detected | +30 |
+| Direct match to OFAC / exploit / terrorism address | +95 |
+| 1-hop exposure to sanctioned / high-risk addresses | +40 to +55 |
+| Darknet marketplace / mixer direct sanction | +85 |
+| Known ransomware / drainer wallet | +90 |
+| Direct privacy mixer contract usage (e.g. Tornado Cash) | +40 to +65 |
+| Mixer exposure (2-hop, bounded top-25 outgoing scan) | +20 to +30 |
+| Sanctioned exposure (2-hop, bounded top-25 outgoing scan) | +15 to +25 |
+| High-risk non-KYC swapper / laundering bridge | +15 to +30 |
+| Rapid balance depletion / high-value dispersal | +15 to +25 |
+| High-frequency / structuring / rapid movement | +10 to +20 |
 
 **Risk Levels:**
 - **Low**: 0-30
@@ -419,7 +381,7 @@ For full measured benchmarks, dataset licensing notes, and troubleshooting, see 
 
 ```bash
 cd backend
-source venv/bin/activate
+source .venv/bin/activate
 
 # Run all backend tests
 PYTHONPATH=. pytest tests/ -v
@@ -452,21 +414,24 @@ npm run build
 
 ## 📈 Performance
 
-| Metric | Target | Current Status |
-|--------|--------|----------------|
-| Single wallet analysis | < 30s | ✅ ~25s average |
-| 5-hop BFS traversal | < 15s | ✅ ~12s average |
-| VASP database query | < 100ms | ✅ ~45ms average |
-| API response (cached) | < 500ms | ✅ ~320ms average |
-| Concurrent analyses | 20+ simultaneous | ✅ 50+ supported |
-| Graph rendering (1000 nodes) | < 2s | ✅ ~1.5s |
+Measured on Ethereum mainnet test wallet `0x098B716B8Aaf21512996dC57EB0615e2383E2f96` (Ronin Bridge exploiter: 247 nodes, 667 txs, 7 Etherscan V2 keys, Redis running, Neo4j stopped):
+
+| Metric | Target | Measured | Notes |
+|--------|--------|----------|-------|
+| Full wallet analysis (hop-2 OFF, Neo4j stopped) | < 30s | **11.5–17.0s** | Attribution trace `5.7–12.6s` + Risk scoring `3.7–4.4s`; Neo4j offline check cached once (`≤ 1.5s` timeout, 0 per-request retries) |
+| Full wallet analysis (hop-2 ON, cold top-25) | < 30s | **19.5–22.8s** | Down from `68–97s` before Neo4j caching & 7-key parallel hop-2 |
+| Full wallet analysis (hop-2 ON, warm cache) | < 15s | **10.1–10.9s** | 25/25 hop-2 counterparties served from Redis |
+| Hop-2 exposure scan (cold top-25, 7 Etherscan keys) | < 5s | **5.52s** (typical) / **4.15s** (normal EOAs) | Down from `29.14s` single-key (`50` cold calls: `25 eth_getCode` + `25 txlist`; `24/25` Ronin counterparties finish in `3.9s`, while 1 heavy-calldata counterparty `0xb66cd96667` adds `1.9–5.5s` Etherscan tail latency) |
+| Hop-2 exposure scan (warm Redis cache) | < 100ms | **5–12ms** | 0 Etherscan API calls (`25/25` cache hits) |
+| Spark vs Python feature extraction (1,000,000 real ETH txs) | > 2× speedup | **0.372s** (`2.69M tx/s`, **5.48×** faster) | vs `2.037s` pure Python (`490.9k tx/s`) |
+| Parallel ETH block ingestion (7 Etherscan V2 keys) | > 1,000 tx/s | **2,445.83 tx/s** | `1,044,184` unique real txs (`5,100` blocks, `0` duplicates, `0` failed blocks) |
 
 **Optimizations:**
-- Redis caching for repeated queries
-- Database connection pooling
-- Async/await for concurrent operations
-- Graph pagination for large datasets
-- API rate limiting and request batching
+- 7-key parallel Etherscan V2 hop-2 scanning via `KeyRateLimiter` + `AdaptiveThrottleGate` and shared HTTP keep-alive sessions
+- Redis caching for hop-2 counterparty scans (24h TTL) and `eth_getCode` contract checks (7d TTL)
+- Once-per-process Neo4j connectivity check (`≤ 1.5s` timeout) — offline Neo4j skips graph enrichment with a single warning and zero per-request retries
+- Smart contract (`eth_getCode != "0x"`) and high-fan-out (`> 500` unique counterparties) hop-2 expansion filtering
+- Hub-aware WebGL graph rendering (`Key entities` default for `> 100` nodes, single `InstancedMesh` arrowheads, 2D screen-space edge picking)
 
 ---
 
@@ -502,7 +467,8 @@ npm run build
 
 - **[docs/BIGDATA_ML_ARCHITECTURE.md](docs/BIGDATA_ML_ARCHITECTURE.md)** - Hadoop HDFS, Apache Spark, Spark MLlib models, benchmarks, dataset licensing & troubleshooting
 - **[docs/SCORING_ALGORITHMS.md](docs/SCORING_ALGORITHMS.md)** - Attribution confidence and risk scoring methodology
-- **[SETUP.md](SETUP.md)** - Complete setup guide for Ubuntu and Windows
+- **[SETUP.md](SETUP.md)** - Docker, hybrid, and native local setup
+- **[WINDOWS_SETUP.md](WINDOWS_SETUP.md)** - Docker Desktop, WSL2, and PowerShell
 - **[backend/ALEMBIC_GUIDE.md](backend/ALEMBIC_GUIDE.md)** - Database migration guide
 - **[API Documentation](http://localhost:8000/docs)** - Interactive API docs (Swagger)
 
@@ -530,7 +496,9 @@ npm run build
 3. **Test changes**
    ```bash
    pytest tests/ -v
-   npm run test
+   cd ../frontend
+   npm run type-check
+   npm run build
    ```
 
 4. **Commit and push**
@@ -563,23 +531,23 @@ See **[backend/ALEMBIC_GUIDE.md](backend/ALEMBIC_GUIDE.md)** for detailed migrat
 - [ ] Test database migrations on staging
 - [ ] Set up log aggregation
 
-### Docker Deployment
+### Local Docker stack
+
+The included Compose stack uses development defaults and starts Next.js in development mode.
 
 ```bash
 # Build images
-docker-compose build
+docker compose build
 
 # Start services
-docker-compose up -d
+docker compose up -d
 
 # Check logs
-docker-compose logs -f
+docker compose logs -f
 
 # Stop services
-docker-compose down
+docker compose down
 
-# Reset everything (including volumes)
-docker-compose down -v
 ```
 
 ---

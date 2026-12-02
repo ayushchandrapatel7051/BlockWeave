@@ -1,0 +1,34 @@
+.workspace { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) minmax(0, .85fr); gap: 14px; }
+.directory, .detail { overflow: hidden; }
+.detailHeader { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 12px; border-bottom: 1px solid var(--line); }
+.detailHeader h2, .guide h2 { font-size: 15px; font-weight: 650; }
+.detailHeader p, .guide p { margin-top: 3px; color: var(--ink-1); font-size: 12px; }
+.filters { display: flex; flex-wrap: wrap; gap: 7px; padding: 10px; border-bottom: 1px solid var(--line); }
+.filters :is(input, select) { height: 35px; }
+.providers { max-height: min(43rem, 65vh); overflow-y: auto; scrollbar-gutter: stable; }
+.providers li + li, .wallets li + li { border-top: 1px solid var(--line); }
+.row { display: flex; gap: 9px; align-items: center; width: 100%; padding: 9px 12px; text-align: left; }
+.row:hover, .row[aria-pressed="true"] { background: var(--bg-2); }
+.row[aria-pressed="true"] { box-shadow: inset 2px 0 var(--accent); }
+.row:focus-visible { outline-offset: -2px; }
+.providerIcon { flex: none; color: var(--ink-2); }
+.row[aria-pressed="true"] .providerIcon { color: var(--accent); }
+.providerName { flex: 1; min-width: 0; }
+.providerName strong { overflow-wrap: anywhere; }
+.providerName small, .coverage small { display: block; color: var(--ink-1); font-size: 11px; text-transform: capitalize; }
+.coverage { text-align: right; }
+.guide { padding: 18px; align-items: flex-start; }
+.guide > svg { margin-bottom: 9px; color: var(--accent); }
+.guide a { margin-top: 14px; }
+.detailStatus { padding: 12px; color: var(--ink-1); }
+.walletSummary { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--ink-1); font-size: 11px; }
+.wallets { max-height: min(39rem, 58vh); overflow: auto; scrollbar-gutter: stable; }
+.wallets li { display: grid; gap: 5px; padding: 9px 12px; }
+.wallets code { color: var(--ink-0); overflow-wrap: anywhere; }
+.walletMeta, .walletActions, .pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 11px; }
+.walletActions, .pagination { justify-content: space-between; }
+.pagination { padding: 10px 12px; border-top: 1px solid var(--line); color: var(--ink-1); }
+@media (max-width: 58rem) {
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .providers { max-height: min(24rem, 55vh); }
+}

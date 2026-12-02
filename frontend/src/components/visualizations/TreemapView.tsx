@@ -1,7 +1,9 @@
 'use client';
 
 import { useRef, useEffect, useState } from 'react';
-import { LayoutGrid, Download, ZoomIn, ZoomOut } from 'lucide-react';
+import { LayoutGrid, ZoomIn, ZoomOut, ArrowLeft } from 'lucide-react';
+import Link from 'next/link';
+import { WorkspaceHeader, WorkspaceMetrics } from '@/components/layout/WorkspaceHeader';
 
 type TreemapNode = {
   id: string;
@@ -210,8 +212,8 @@ export default function TreemapView() {
     if (!canvas) return;
 
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const x = (e.clientX - rect.left) * canvas.width / rect.width;
+    const y = (e.clientY - rect.top) * canvas.height / rect.height;
 
     const found = rectangles.find(r =>
       x >= r.x && x <= r.x + r.width &&
@@ -231,50 +233,23 @@ export default function TreemapView() {
   const highRiskValue = data.children?.find(c => c.id === 'high-risk')?.value || 0;
 
   return (
-    <div style={{ padding: '32px', background: 'var(--bg-0)', minHeight: '100vh' }}>
-      <div style={{ maxWidth: '1600px', margin: '0 auto' }}>
-        {/* Header */}
-        <div style={{ marginBottom: '24px' }}>
-          <h1 style={{ fontSize: '28px', fontWeight: '600', color: 'var(--ink-0)', marginBottom: '8px' }}>
-            Risk Distribution Treemap
-          </h1>
-          <p style={{ fontSize: '13px', color: 'var(--ink-3)' }}>
-            Hierarchical visualization of entity value and risk levels
-          </p>
-        </div>
+    <main className="workspace-page custom-scrollbar">
+      <div className="workspace-content">
+        <WorkspaceHeader
+          icon={LayoutGrid}
+          title="Risk Distribution Treemap"
+          description="Compare entity value and risk in a sample transaction network."
+          actions={<Link href="/visualizations" className="btn-secondary"><ArrowLeft size={14} /> Visualizations</Link>}
+        />
 
-        {/* Stats */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px', marginBottom: '24px' }}>
-          <div className="panel" style={{ padding: '20px', border: '1px solid var(--line)' }}>
-            <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--ink-3)', marginBottom: '8px', letterSpacing: '0.05em' }}>
-              TOTAL VALUE
-            </div>
-            <div style={{ fontSize: '28px', fontWeight: '700', color: 'var(--accent)' }}>
-              ${(totalValue / 10).toFixed(1)}M
-            </div>
-          </div>
-
-          <div className="panel" style={{ padding: '20px', border: '1px solid var(--line)' }}>
-            <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--ink-3)', marginBottom: '8px', letterSpacing: '0.05em' }}>
-              HIGH RISK PORTION
-            </div>
-            <div style={{ fontSize: '28px', fontWeight: '700', color: 'var(--crit)' }}>
-              {((highRiskValue / totalValue) * 100).toFixed(0)}%
-            </div>
-          </div>
-
-          <div className="panel" style={{ padding: '20px', border: '1px solid var(--line)' }}>
-            <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--ink-3)', marginBottom: '8px', letterSpacing: '0.05em' }}>
-              ENTITIES
-            </div>
-            <div style={{ fontSize: '28px', fontWeight: '700', color: 'var(--info)' }}>
-              {rectangles.length}
-            </div>
-          </div>
-        </div>
+        <WorkspaceMetrics metrics={[
+          { label: 'Total value', value: <>&#36;{(totalValue / 10).toFixed(1)}M</> },
+          { label: 'High-risk portion', value: <>{totalValue ? Math.round(highRiskValue / totalValue * 100) : 0}%</>, tone: 'crit' },
+          { label: 'Entities', value: rectangles.length },
+        ]} />
 
         {/* Treemap Canvas */}
-        <div className="panel" style={{ padding: '24px', border: '1px solid var(--line)' }}>
+        <div className="panel p-4 sm:p-5">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
             <h3 style={{ fontSize: '15px', fontWeight: '600', color: 'var(--ink-0)' }}>
               Hierarchical Map
@@ -282,6 +257,7 @@ export default function TreemapView() {
             <div style={{ display: 'flex', gap: '8px' }}>
               <button
                 className="icon-button"
+                aria-label="Zoom out"
                 onClick={() => setZoom(z => Math.max(1, z - 0.2))}
               >
                 <ZoomOut size={14} />
@@ -291,24 +267,25 @@ export default function TreemapView() {
               </span>
               <button
                 className="icon-button"
+                aria-label="Zoom in"
                 onClick={() => setZoom(z => Math.min(3, z + 0.2))}
               >
                 <ZoomIn size={14} />
               </button>
-              <button className="mini-button">
-                <Download size={12} /> Export
-              </button>
             </div>
           </div>
 
-          <canvas
-            ref={canvasRef}
-            width={1400}
-            height={700}
-            style={{ width: '100%', cursor: 'pointer', display: 'block' }}
-            onMouseMove={handleMouseMove}
-            onClick={handleClick}
-          />
+          <div className="workspace-table-scroll">
+            <canvas
+              ref={canvasRef}
+              width={1400}
+              height={700}
+              className="visualization-data-canvas"
+              style={{ width: '100%', cursor: 'pointer', display: 'block' }}
+              onMouseMove={handleMouseMove}
+              onClick={handleClick}
+            />
+          </div>
 
           {/* Legend */}
           <div style={{ marginTop: '24px', display: 'flex', justifyContent: 'center', gap: '32px', fontSize: '12px' }}>
@@ -333,7 +310,7 @@ export default function TreemapView() {
             <h3 style={{ fontSize: '15px', fontWeight: '600', color: 'var(--ink-0)', marginBottom: '16px' }}>
               Selected Entity
             </h3>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px' }}>
+            <div className="workspace-grid mb-4">
               <div>
                 <div style={{ fontSize: '11px', color: 'var(--ink-3)', marginBottom: '4px', fontWeight: '600', letterSpacing: '0.05em' }}>
                   NAME
@@ -366,6 +343,6 @@ export default function TreemapView() {
           </div>
         )}
       </div>
-    </div>
+    </main>
   );
 }

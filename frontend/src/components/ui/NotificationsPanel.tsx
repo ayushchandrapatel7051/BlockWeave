@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { X, AlertTriangle, Info, CheckCircle, Bell } from 'lucide-react';
 
 export interface Notification {
@@ -101,17 +101,17 @@ export default function NotificationsPanel({ isOpen, onClose }: NotificationsPan
         className="fixed inset-0 z-40 bg-black bg-opacity-50"
         onClick={onClose}
       />
-      <div className="fixed right-4 top-16 z-50 w-96 max-h-[600px] panel border border-line-strong rounded-lg shadow-2xl">
+      <div className="fixed right-4 top-16 z-50 w-96 max-w-[calc(100vw-2rem)] max-h-[600px] panel border border-line-strong rounded-lg shadow-2xl">
         <div className="panel-header">
           <span className="panel-title">
-            <Bell size={14} color="var(--accent)" /> Notifications
+            <Bell size={14} color="var(--accent)" /> Sample notifications
             {unreadCount > 0 && (
               <span className="px-2 py-1 text-xs rounded-full bg-crit text-white ml-2">
                 {unreadCount}
               </span>
             )}
           </span>
-          <button className="icon-button" onClick={onClose}>
+          <button className="icon-button" aria-label="Close notifications" onClick={onClose}>
             <X size={16} />
           </button>
         </div>

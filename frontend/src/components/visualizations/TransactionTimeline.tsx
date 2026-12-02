@@ -1,7 +1,9 @@
 'use client';
 
 import { useRef, useState, useEffect } from 'react';
-import { ZoomIn, ZoomOut, Play, Pause, SkipBack, SkipForward, Maximize2 } from 'lucide-react';
+import { Clock3, ZoomIn, ZoomOut, Play, Pause, SkipBack, SkipForward, Maximize2, ArrowLeft } from 'lucide-react';
+import Link from 'next/link';
+import { WorkspaceHeader } from '@/components/layout/WorkspaceHeader';
 
 type Transaction = {
   id: string;
@@ -201,8 +203,8 @@ export default function TransactionTimeline() {
     if (!canvas || !timeRange) return;
 
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const x = (e.clientX - rect.left) * canvas.width / rect.width;
+    const y = (e.clientY - rect.top) * canvas.height / rect.height;
 
     const width = canvas.width;
     const timelineHeight = canvas.height - 100;
@@ -247,23 +249,21 @@ export default function TransactionTimeline() {
   };
 
   return (
-    <div style={{ padding: '32px', background: 'var(--bg-0)', minHeight: '100vh' }}>
-      <div style={{ maxWidth: '1600px', margin: '0 auto' }}>
-        {/* Header */}
-        <div style={{ marginBottom: '24px' }}>
-          <h1 style={{ fontSize: '28px', fontWeight: '600', color: 'var(--ink-0)', marginBottom: '8px' }}>
-            Transaction Timeline
-          </h1>
-          <p style={{ fontSize: '13px', color: 'var(--ink-3)' }}>
-            Temporal visualization of transaction flow and risk evolution
-          </p>
-        </div>
+    <main className="workspace-page custom-scrollbar">
+      <div className="workspace-content">
+        <WorkspaceHeader
+          icon={Clock3}
+          title="Transaction Timeline"
+          description="Explore the timing and risk of sample transactions."
+          actions={<Link href="/visualizations" className="btn-secondary"><ArrowLeft size={14} /> Visualizations</Link>}
+        />
 
         {/* Controls */}
         <div style={{ display: 'flex', gap: '16px', marginBottom: '24px' }}>
-          <div className="panel" style={{ flex: 1, padding: '20px', border: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: '16px' }}>
+          <div className="workspace-toolbar flex-1 justify-center">
             <button
               className="icon-button"
+              aria-label={isPlaying ? 'Pause timeline' : 'Play timeline'}
               onClick={() => setIsPlaying(!isPlaying)}
               style={{ width: '40px', height: '40px' }}
             >
@@ -272,6 +272,7 @@ export default function TransactionTimeline() {
 
             <button
               className="icon-button"
+              aria-label="Start of timeline"
               onClick={() => setScrollPosition(0)}
               style={{ width: '36px', height: '36px' }}
             >
@@ -280,6 +281,7 @@ export default function TransactionTimeline() {
 
             <button
               className="icon-button"
+              aria-label="Scroll backward"
               onClick={() => setScrollPosition(prev => Math.max(0, prev - 100))}
               style={{ width: '36px', height: '36px' }}
             >
@@ -297,6 +299,7 @@ export default function TransactionTimeline() {
 
             <button
               className="icon-button"
+              aria-label="Scroll forward"
               onClick={() => setScrollPosition(prev => prev + 100)}
               style={{ width: '36px', height: '36px' }}
             >
@@ -305,6 +308,7 @@ export default function TransactionTimeline() {
 
             <button
               className="icon-button"
+              aria-label="End of timeline"
               onClick={() => setScrollPosition(zoom * 1200)}
               style={{ width: '36px', height: '36px' }}
             >
@@ -313,6 +317,7 @@ export default function TransactionTimeline() {
 
             <button
               className="icon-button"
+              aria-label="Reset timeline"
               onClick={() => { setZoom(1); setScrollPosition(0); }}
               style={{ width: '36px', height: '36px' }}
             >
@@ -327,24 +332,27 @@ export default function TransactionTimeline() {
 
         {/* Timeline Canvas */}
         <div className="panel" style={{ padding: '24px', border: '1px solid var(--line)', marginBottom: '24px' }}>
-          <canvas
-            ref={canvasRef}
-            width={1500}
-            height={600}
-            style={{ width: '100%', cursor: 'crosshair', display: 'block' }}
-            onMouseMove={handleMouseMove}
-            onClick={handleClick}
-            onWheel={handleWheel}
-          />
+          <div className="workspace-table-scroll">
+            <canvas
+              ref={canvasRef}
+              width={1500}
+              height={600}
+              className="visualization-data-canvas"
+              style={{ width: '100%', cursor: 'crosshair', display: 'block' }}
+              onMouseMove={handleMouseMove}
+              onClick={handleClick}
+              onWheel={handleWheel}
+            />
+          </div>
         </div>
 
         {/* Selected Transaction Details */}
         {selectedTx && (
-          <div className="panel" style={{ padding: '24px', border: '1px solid var(--line)' }}>
+          <div className="panel p-4 sm:p-5">
             <h3 style={{ fontSize: '15px', fontWeight: '600', color: 'var(--ink-0)', marginBottom: '16px' }}>
               Transaction Details
             </h3>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '16px' }}>
+            <div className="workspace-grid mb-4">
               <div>
                 <div style={{ fontSize: '11px', color: 'var(--ink-3)', marginBottom: '4px', fontWeight: '600', letterSpacing: '0.05em' }}>
                   TIMESTAMP
@@ -399,6 +407,6 @@ export default function TransactionTimeline() {
           </div>
         )}
       </div>
-    </div>
+    </main>
   );
 }

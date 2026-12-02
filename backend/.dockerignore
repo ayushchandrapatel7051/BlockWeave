@@ -1,0 +1,16 @@
+.env
+.env.*
+eth.env
+.venv/
+venv/
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+data/
+logs/
+models/
+*.py[cod]
+!scripts/data/
+!scripts/data/**
+!src/models/
+!src/models/**

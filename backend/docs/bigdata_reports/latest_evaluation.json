@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-29T14:34:07.401447Z",
+  "generated_at": "2026-11-30T06:11:34.935687Z",
   "dataset_provenance": "BlockWeave genuine harvested Ethereum dataset (risk_training_dataset_eth_v4.json, 333 real wallets: sanctions/exploit registry vs ambient mainnet)",
   "supervised": {
     "dataset_provenance": "BlockWeave genuine harvested Ethereum dataset (risk_training_dataset_eth_v4.json, 333 real wallets: sanctions/exploit registry vs ambient mainnet)",
@@ -32,9 +32,9 @@
     "best_algorithm": "random_forest",
     "best_metrics": {
       "algorithm": "random_forest",
-      "training_time_seconds": 3.4933,
-      "inference_time_seconds": 2.2086,
-      "inference_ms_per_wallet": 28.315,
+      "training_time_seconds": 1.2342,
+      "inference_time_seconds": 1.0277,
+      "inference_ms_per_wallet": 13.176,
       "feature_importances": {
         "total_incoming_tx": 0.0284,
         "total_outgoing_tx": 0.04678,
@@ -228,9 +228,9 @@
     "model_comparison": [
       {
         "algorithm": "random_forest",
-        "training_time_seconds": 3.4933,
-        "inference_time_seconds": 2.2086,
-        "inference_ms_per_wallet": 28.315,
+        "training_time_seconds": 1.2342,
+        "inference_time_seconds": 1.0277,
+        "inference_ms_per_wallet": 13.176,
         "feature_importances": {
           "total_incoming_tx": 0.0284,
           "total_outgoing_tx": 0.04678,
@@ -423,9 +423,9 @@
       },
       {
         "algorithm": "gradient_boosted_trees",
-        "training_time_seconds": 9.378,
-        "inference_time_seconds": 1.1531,
-        "inference_ms_per_wallet": 14.783,
+        "training_time_seconds": 7.8505,
+        "inference_time_seconds": 0.9057,
+        "inference_ms_per_wallet": 11.612,
         "feature_importances": {
           "total_incoming_tx": 0.05049,
           "total_outgoing_tx": 0.08243,
@@ -608,9 +608,9 @@
       },
       {
         "algorithm": "logistic_regression",
-        "training_time_seconds": 3.1075,
-        "inference_time_seconds": 1.0328,
-        "inference_ms_per_wallet": 13.241,
+        "training_time_seconds": 1.9673,
+        "inference_time_seconds": 0.762,
+        "inference_ms_per_wallet": 9.769,
         "feature_importances": {},
         "accuracy": 0.7692,
         "precision": 0.7949,
@@ -776,7 +776,7 @@
       }
     ],
     "measurement_type": "measured_holdout_evaluation",
-    "model_version": "v20261129_143356"
+    "model_version": "v20261130_061126"
   },
   "anomaly_detection": {
     "fit_summary": {
@@ -785,12 +785,12 @@
       "k": 5,
       "contamination": 0.15,
       "training_wallets": 333,
-      "anomalous_wallets_in_train": 51,
-      "median_distance": 1.906656,
-      "threshold_distance": 3.528068,
-      "p95_distance": 4.697613,
+      "anomalous_wallets_in_train": 52,
+      "median_distance": 1.888108,
+      "threshold_distance": 3.490689,
+      "p95_distance": 4.459553,
       "p99_distance": 10.418474,
-      "version": "v20261129_143401"
+      "version": "v20261130_061130"
     },
     "spark_kmeans_distance_evaluation": {
       "algorithm": "spark_mllib_kmeans_distance",
@@ -798,13 +798,13 @@
       "positive_samples": 160,
       "roc_auc": 0.794,
       "pr_auc": 0.7879,
-      "precision": 0.8824,
+      "precision": 0.8654,
       "recall": 0.2812,
-      "f1_score": 0.4265,
+      "f1_score": 0.4245,
       "confusion_matrix": [
         [
-          167,
-          6
+          166,
+          7
         ],
         [
           115,
@@ -881,80 +881,41 @@
       }
     ],
     "disclaimer": "Behavioural clustering groups wallets with similar transaction statistics. Cluster membership does NOT establish common ownership or shared entity control.",
-    "version": "v20261129_143404"
+    "version": "v20261130_061133"
   },
   "benchmark": {
-    "benchmark_type": "measured_local_execution_real_ethereum_mainnet",
-    "dataset_source": "real_ethereum_mainnet_parquet_100k",
+    "generated_at": "2026-11-30T06:11:34.934257Z",
     "spark_master": "local[*]",
     "spark_default_parallelism": 16,
+    "measurement_type": "measured_local_benchmark",
     "measured_runs": [
       {
-        "dataset_size_tx": 1000,
-        "python_seconds": 0.0017,
-        "spark_seconds": 0.1037,
-        "python_throughput_tx_per_sec": 588235.29,
-        "spark_throughput_tx_per_sec": 9643.2,
-        "python_wallets_aggregated": 1152,
-        "spark_wallets_aggregated": 1269,
-        "speedup_python_over_spark": 61.0
+        "dataset_size_tx": 500,
+        "wallets_aggregated": 100,
+        "python_wallets_aggregated": 100,
+        "python_seconds": 0.0009,
+        "spark_seconds": 0.175,
+        "python_throughput_tx_per_sec": 528422.25,
+        "spark_throughput_tx_per_sec": 2857.11,
+        "spark_vs_python_speedup": 0.005
       },
       {
-        "dataset_size_tx": 10000,
-        "python_seconds": 0.151,
-        "spark_seconds": 0.0818,
-        "python_throughput_tx_per_sec": 66225.17,
-        "spark_throughput_tx_per_sec": 122249.39,
-        "python_wallets_aggregated": 7566,
-        "spark_wallets_aggregated": 9018,
-        "speedup_python_over_spark": 0.542
-      },
-      {
-        "dataset_size_tx": 100000,
-        "python_seconds": 0.2674,
-        "spark_seconds": 0.1214,
-        "python_throughput_tx_per_sec": 373971.58,
-        "spark_throughput_tx_per_sec": 823723.23,
-        "python_wallets_aggregated": 45203,
-        "spark_wallets_aggregated": 59899,
-        "speedup_python_over_spark": 0.454
-      },
-      {
-        "dataset_size_tx": 500000,
-        "python_seconds": 1.1586,
-        "spark_seconds": 0.2072,
-        "python_throughput_tx_per_sec": 431555.33,
-        "spark_throughput_tx_per_sec": 2413127.41,
-        "python_wallets_aggregated": 165346,
-        "spark_wallets_aggregated": 191658,
-        "speedup_python_over_spark": 0.179
-      },
-      {
-        "dataset_size_tx": 1000000,
-        "python_seconds": 2.037,
-        "spark_seconds": 0.372,
-        "python_throughput_tx_per_sec": 490918.02,
-        "spark_throughput_tx_per_sec": 2688172.04,
-        "python_wallets_aggregated": 293336,
-        "spark_wallets_aggregated": 294838,
-        "speedup_python_over_spark": 0.183
+        "dataset_size_tx": 1500,
+        "wallets_aggregated": 300,
+        "python_wallets_aggregated": 300,
+        "python_seconds": 0.0027,
+        "spark_seconds": 0.2319,
+        "python_throughput_tx_per_sec": 559505.25,
+        "spark_throughput_tx_per_sec": 6468.39,
+        "spark_vs_python_speedup": 0.012
       }
     ],
-    "theoretical_cluster_expectations": "Measured numbers reflect single-node Spark `local[*]` on real Ethereum mainnet Parquet transactions. At 100k transactions, Spark's JVM task-scheduling overhead is amortized while Python memory & GC pressure rise linearly. On a multi-node Spark + HDFS cluster at 10M+ transactions, single-process Python OOMs whereas Spark scales horizontally across executors."
+    "theoretical_scalability_notes": "In single-node local mode on small datasets (<50k rows), Spark incurs JVM task scheduling and Parquet serialization overhead, so single-threaded Python can be faster at small N. Spark's advantage is horizontal scaling across multi-worker executors and out-of-core Parquet partitioning when datasets exceed single-machine RAM (10M+ transactions)."
   },
   "charts": [
     "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/docs/bigdata_reports/model_comparison.png",
     "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/docs/bigdata_reports/roc_curves.png",
     "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/docs/bigdata_reports/confusion_matrix.png",
     "/home/moon-knight/Projects/BlockWeave/BlockWeave/backend/docs/bigdata_reports/spark_vs_python_benchmark.png"
-  ],
-  "real_dataset_summary": {
-    "ethereum_transactions": 1044512,
-    "ethereum_unique_wallets": 303367,
-    "block_range": [
-      20500003,
-      26521768
-    ],
-    "all_quality_checks_passed": true
-  }
+  ]
 }
